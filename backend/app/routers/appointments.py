@@ -53,6 +53,11 @@ class AppointmentResponse(BaseModel):
     doctor_requested: Optional[str]
     patient_id: Optional[int]
     patient_name: str
+    # male | female (null when the call could not tell), how the patient is related to the caller
+    # (self, daughter, friend ...), and what the gender was taken from (relation | caller said | name | caller's voice)
+    patient_gender: Optional[str] = None
+    patient_relation: Optional[str] = None
+    gender_source: Optional[str] = None
     phone_number: Optional[str]
     call_log_id: Optional[int]
     call_ref: Optional[str]
@@ -85,6 +90,9 @@ def _out(a: Appointment, call: Optional[CallLog] = None, saved_name: Optional[st
         doctor_requested=a.doctor_requested,
         patient_id=a.patient_id,
         patient_name=a.patient_name,
+        patient_gender=a.patient_gender,
+        patient_relation=a.patient_relation,
+        gender_source=a.gender_source,
         phone_number=a.phone_number,
         call_log_id=a.call_log_id,
         call_ref=call_ref(a.call_log_id) if a.call_log_id else None,

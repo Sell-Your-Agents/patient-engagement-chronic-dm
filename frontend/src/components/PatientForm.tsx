@@ -9,6 +9,13 @@ const LANGUAGES: [string, string][] = [
   ['te', 'Telugu'],
 ]
 
+/** '' = not known (saved as empty) */
+const GENDERS: [string, string][] = [
+  ['', 'Not known'],
+  ['male', 'Male'],
+  ['female', 'Female'],
+]
+
 export function PatientFormModal({ open, onClose, patient, onSaved }: { open: boolean; onClose: () => void; patient?: Patient; onSaved?: (p: Patient) => void }) {
   const editing = Boolean(patient)
   const create = useCreatePatient()
@@ -16,6 +23,7 @@ export function PatientFormModal({ open, onClose, patient, onSaved }: { open: bo
   const [name, setName] = useState(patient?.name || '')
   const [phone, setPhone] = useState(patient?.phone_number || '')
   const [lang, setLang] = useState(patient?.preferred_language || 'en')
+  const [gender, setGender] = useState(patient?.gender || '')
   const [notes, setNotes] = useState(patient?.notes || '')
   const [error, setError] = useState<string | null>(null)
 
@@ -27,7 +35,7 @@ export function PatientFormModal({ open, onClose, patient, onSaved }: { open: bo
     e.preventDefault()
     if (!valid) return
     setError(null)
-    const data = { name: name.trim(), phone_number: phone.trim(), preferred_language: lang, notes: notes.trim() || null }
+    const data = { name: name.trim(), phone_number: phone.trim(), preferred_language: lang, gender, notes: notes.trim() || null }
     const done = {
       onSuccess: (p: Patient) => {
         toast.success(editing ? 'Patient updated' : 'Patient added', data.name)
@@ -57,6 +65,16 @@ export function PatientFormModal({ open, onClose, patient, onSaved }: { open: bo
             <span className="lbl mb-1.5 block">Preferred language</span>
             <select className="field" value={lang} onChange={(e) => setLang(e.target.value)}>
               {LANGUAGES.map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <span className="lbl mb-1.5 block">Gender</span>
+            <select className="field" value={gender} onChange={(e) => setGender(e.target.value)}>
+              {GENDERS.map(([k, v]) => (
                 <option key={k} value={k}>
                   {v}
                 </option>

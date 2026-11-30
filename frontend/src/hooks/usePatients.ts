@@ -8,6 +8,8 @@ export interface Patient {
   phone_number: string
   /** en | hi | te */
   preferred_language: string
+  /** male | female, or null when not known */
+  gender?: string | null
   notes: string | null
   created_at: string
   updated_at: string
@@ -44,7 +46,7 @@ export function usePatientFollowUps(id: number) {
 export function useCreatePatient() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (data: { name: string; phone_number: string; preferred_language?: string; notes?: string | null }) =>
+    mutationFn: (data: { name: string; phone_number: string; preferred_language?: string; gender?: string; notes?: string | null }) =>
       apiClient.createPatient(data) as Promise<Patient>,
     onSuccess: () => qc.invalidateQueries({ queryKey: ['patients'] }),
   })
@@ -53,7 +55,7 @@ export function useCreatePatient() {
 export function useUpdatePatient() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: ({ id, updates }: { id: number; updates: { name?: string; phone_number?: string; preferred_language?: string; notes?: string | null } }) =>
+    mutationFn: ({ id, updates }: { id: number; updates: { name?: string; phone_number?: string; preferred_language?: string; gender?: string; notes?: string | null } }) =>
       apiClient.updatePatient(id, updates) as Promise<Patient>,
     onSuccess: (_, { id }) => {
       qc.invalidateQueries({ queryKey: ['patients'] })

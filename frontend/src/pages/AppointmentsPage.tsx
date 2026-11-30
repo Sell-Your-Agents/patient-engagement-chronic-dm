@@ -438,6 +438,8 @@ function AppointmentNotes({ a, doctorHours }: { a: Appointment; doctorHours: str
   const facts: [string, string | null | undefined][] = [
     ['Patient', [name, a.phone_number].filter(Boolean).join(' · ')],
     ['Name said on the call', said],
+    ['Gender', a.patient_gender ? sentenceCase(a.patient_gender) : null],
+    ['Who booked', a.patient_relation ? (a.patient_relation === 'self' ? 'The patient themselves' : `The patient's ${a.patient_relation}`) : null],
     ['Doctor', a.doctor_id ? `${a.doctor_name}${a.doctor_specialty ? ` · ${a.doctor_specialty}` : ''}` : a.doctor_requested || 'Not chosen yet'],
     ['Doctor available', doctorHours],
     ['Visit', a.start_at ? visitLabel(a.start_at) : 'Day not set yet'],

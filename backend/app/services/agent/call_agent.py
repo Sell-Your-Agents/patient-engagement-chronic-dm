@@ -4,8 +4,10 @@ The context (see call_context.py) decides what the agent knows and which control
 use. The session strips every [[TOKEN]] from the audio and acts on the allowed ones:
 
   [[SET_LANGUAGE:en|hi|te]]                                    switch speech recognition and voice
-  [[APPOINTMENT_REQUEST name=..; phone=..; doctor_id=..; doctor=..; preferred=..; visit=..; reason=..]]
-                                                               record a pending appointment request
+  [[APPOINTMENT_REQUEST name=..; relation=..; gender=..; phone=..; doctor_id=..; doctor=..; preferred=..; visit=..; reason=..]]
+                                                               record a pending appointment request (the
+                                                               patient's gender is worked out from relation,
+                                                               gender, name and the caller's voice)
   [[APPOINTMENT_RESCHEDULE id=..; visit=..; preferred=..]]     move an appointment of the caller's number
   [[APPOINTMENT_CANCEL id=..; reason=..]]                      ask staff to cancel an appointment of the
                                                                caller's number
@@ -22,7 +24,7 @@ import json
 import logging
 import re
 from datetime import datetime
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from fastapi import WebSocket, WebSocketDisconnect
 from sqlalchemy import select, update
@@ -54,7 +56,16 @@ from app.services.agent.call_context import (
     build_call_context,
 )
 from app.services.agent.call_finalizer import finalize_call
-from app.services.agent.indian_name_matcher import asked_for_name, name_matcher
+from app.services.agent.gender_inference import (
+    GENDERS,
+    SELF,
+    SOURCE_NAME,
+    VoiceGenderTracker,
+    parse_relation,
+    relation_in_speech,
+    resolve_patient_gender,
+)
+from app.services.agent.indian_name_matcher import asked_for_name, family_surname, name_matcher, normalize_name
 from app.services.agent.context_shared import (
     LANGUAGE_DIGITS,
     LISTEN_BEFORE_CHOICE_DIGIT,
@@ -128,6 +139,14 @@ class CallAgentSession(CallSession):
         self._stt_switch: Optional[asyncio.Task] = None
         # Likely Indian names for a misheard name in the caller's last reply (only for the next reply)
         self._name_hint: Optional[str] = None
+        # The caller's voice pitch (tells the patient's gender only when the patient is the caller)
+        self.voice = VoiceGenderTracker()
+        self._voice_failed = False
+        # The latest relation the caller mentioned ("for my daughter" -> ("daughter", "female")), a hint only
+        self._relation_hint: Optional[Tuple[str, Optional[str]]] = None
+        self._asked_gender = False
+        # The caller's own name (caller= in the token), to give a family member booked by first name a surname
+        self._caller_name: Optional[str] = None
         self.base_prompt = context.system_prompt
         self.set_prompt(context.system_prompt)
 
@@ -171,6 +190,7 @@ class CallAgentSession(CallSession):
 
     async def handle_transcript(self, text: str, is_final: bool) -> None:
         if is_final and text:
+            self._relation_hint = relation_in_speech(text) or self._relation_hint
             self._update_name_hint(text)
         await super().handle_transcript(text, is_final)
 
@@ -180,7 +200,7 @@ class CallAgentSession(CallSession):
         hint = None
         if asked_for_name(last_agent):
             try:
-                hint = name_matcher.build_llm_name_hint(text)
+                hint = name_matcher.build_llm_name_hint(text, self._expected_gender())
             except Exception as exc:
                 logger.warning(f"[{self.call_sid}] Name check failed: {exc}")
         if hint:
@@ -188,6 +208,25 @@ class CallAgentSession(CallSession):
         if hint != self._name_hint:
             self._name_hint = hint
             self.set_prompt(self.base_prompt)
+
+    def _expected_gender(self) -> Optional[str]:
+        """The patient's gender as far as the call shows so far (to rank misheard-name guesses), else None."""
+        if not self._relation_hint:
+            return None
+        relation, gender = self._relation_hint
+        if gender:
+            return gender
+        return self.voice.gender() if relation == SELF else None
+
+    def feed_caller_audio(self, audio: bytes) -> None:
+        """Caller audio for the voice pitch; skipped while the agent is heard, so its own voice never counts."""
+        if self._voice_failed or self.voice.done or self.agent_audible:
+            return
+        try:
+            self.voice.feed(audio)
+        except Exception as exc:
+            logger.warning(f"[{self.call_sid}] Voice pitch check failed, stopped for this call: {exc}")
+            self._voice_failed = True
 
     async def flush_agent_text(self) -> str:
         """End of a reply: speak any text held back waiting for a token that never closed."""
@@ -355,7 +394,7 @@ class CallAgentSession(CallSession):
         Never the name saved for this phone number: family members share phones, so it may be someone else.
         """
         candidates = (
-            fields.get("name"),
+            normalize_name(fields["name"]) if fields.get("name") else None,
             self.appointment.patient_name if self.appointment else None,
             self.callback.patient_name if self.callback else None,
             self.call.patient_name,
@@ -382,8 +421,9 @@ class CallAgentSession(CallSession):
     async def _handle_appointment(self, fields: Dict[str, str]) -> None:
         slot = self._visit(fields)
         doctor_id = int(fields["doctor_id"]) if fields.get("doctor_id", "").isdigit() else None
+        patient_name, name_note = self._patient_full_name(fields)
         details = dict(
-            patient_name=self._name(fields),
+            patient_name=patient_name,
             phone_number=self._phone(fields),
             doctor_requested=fields.get("doctor"),
             doctor_id=doctor_id,
@@ -397,9 +437,10 @@ class CallAgentSession(CallSession):
             )
         else:
             outcome = await update_appointment_request(self.db, self.appointment, **details)
-        await self.db.commit()
-        self.appointment = outcome.appointment
         appointment = outcome.appointment
+        gender_note = self._set_patient_gender(appointment, fields)
+        await self.db.commit()
+        self.appointment = appointment
         status = "confirmed by the clinic system" if outcome.confirmed else "pending clinic confirmation"
         logger.info(f"[{self.call_sid}] Appointment request #{appointment.id} recorded ({appointment.status})")
         note = f"[[APPOINTMENT_RECORDED #{appointment.id}: {status}]]"
@@ -414,10 +455,74 @@ class CallAgentSession(CallSession):
                 "[[NAME_MISSING: the request was saved without the patient's name. Ask for the patient's full name, "
                 "read it back to confirm, then write the APPOINTMENT_REQUEST token again with name=]]"
             )
+        else:
+            self._pending_notes.extend(note for note in (name_note, gender_note) if note)
         self._remember(
             "APPOINTMENT_REQUEST:",
-            f"#{appointment.id} for {appointment.patient_name} with {await self._doctor_name(appointment)}, "
+            f"#{appointment.id} for {appointment.patient_name}{self._who(appointment)} with {await self._doctor_name(appointment)}, "
             f"{appointment_when(appointment)} ({status})",
+        )
+
+    def _patient_full_name(self, fields: Dict[str, str]) -> Tuple[str, Optional[str]]:
+        """The patient's name to save, and a note for the agent when a surname was added from the caller's name."""
+        if fields.get("caller"):
+            self._caller_name = normalize_name(fields["caller"])
+        name = self._name(fields)
+        if name == "Unknown" or not fields.get("name"):
+            return name, None
+        relation = fields.get("relation") or (self._relation_hint[0] if self._relation_hint else None)
+        surname = family_surname(name, self._caller_name, parse_relation(relation)[0])
+        if not surname:
+            return name, None
+        full = f"{name} {surname}"
+        if self.appointment and self.appointment.patient_name == full:
+            return full, None  # already saved and told to the caller earlier in this call
+        logger.info(f"[{self.call_sid}] Patient name {name} saved as {full} (from the caller's name {self._caller_name})")
+        return full, (
+            f"[[NAME_COMPLETED: the patient's name was saved as {full}, with the family name taken from the caller's "
+            f"name. Say it once: \"I've noted the patient's name as {full}.\" If the caller corrects it, write the "
+            f"APPOINTMENT_REQUEST token again with the full name they say]]"
+        )
+
+    @staticmethod
+    def _who(appointment: Appointment) -> str:
+        """" (daughter, female)" for the already-recorded line, or ""."""
+        parts = [p for p in (appointment.patient_relation, appointment.patient_gender) if p]
+        return f" ({', '.join(parts)})" if parts else ""
+
+    def _set_patient_gender(self, appointment: Appointment, fields: Dict[str, str]) -> Optional[str]:
+        """Save the patient's gender and relation on the appointment. Returns a note asking the caller
+        (once per call) when nothing on the call tells the gender, else None."""
+        relation = fields.get("relation") or (self._relation_hint[0] if self._relation_hint else None)
+        name = appointment.patient_name if appointment.patient_name != "Unknown" else None
+        voice = None if self._voice_failed else self.voice.gender()
+        decision = resolve_patient_gender(name, relation=relation, stated=fields.get("gender"), voice=voice)
+        appointment.patient_relation = decision.relation or appointment.patient_relation
+        if decision.gender:
+            appointment.patient_gender = decision.gender
+            appointment.gender_source = decision.source
+        elif appointment.gender_source == SOURCE_NAME:
+            # The name was corrected to one that does not tell the gender: the old guess no longer holds
+            appointment.patient_gender = appointment.gender_source = None
+        logger.info(
+            f"[{self.call_sid}] Patient gender: {decision.gender or 'unknown'} (from {decision.source or '-'}; "
+            f"relation {decision.relation or '-'}, name {decision.name_kind or 'not in the name files'}, "
+            f"voice {self.voice.median_hz() or '-'} Hz)"
+        )
+        if decision.name_kind in GENDERS and decision.gender and decision.gender != decision.name_kind:
+            logger.info(f"[{self.call_sid}] The name {name} is usually {decision.name_kind}, "
+                        f"but the call says {decision.gender} ({decision.source})")
+        if appointment.patient_gender or self._asked_gender or name is None:
+            return None
+        self._asked_gender = True
+        if decision.relation == SELF:
+            question = '"For the clinic record, may I note you as male or female?"'
+        else:
+            question = '"Is the patient male or female?"'
+        return (
+            f"[[GENDER_UNKNOWN: the name {name} is used for both men and women (or is not a common name), so the "
+            f"patient's gender is not known. Ask once, politely: {question} Then write the APPOINTMENT_REQUEST "
+            f"token again with gender=male or gender=female. If they would rather not say, leave it]]"
         )
 
     async def _doctor_name(self, appointment: Appointment) -> str:
@@ -635,6 +740,7 @@ async def run_call_stream(websocket: WebSocket, call_sid: str, db: AsyncSession,
                     session.recorder.add_caller(audio, session._now())
                 if session.deepgram_stt:
                     await session.deepgram_stt.send_audio(audio)
+                session.feed_caller_audio(audio)
             elif event == "stop":
                 logger.info(f"[{call_sid}] Stream stopped")
                 break

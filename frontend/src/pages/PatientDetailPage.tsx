@@ -127,6 +127,7 @@ export function PatientDetailPage() {
           )}
         </div>
         <div className="flex flex-wrap gap-2">
+          <Stat label="Gender" value={p.gender === 'male' ? 'Male' : p.gender === 'female' ? 'Female' : 'Not known'} />
           <Stat label="Saved language" value={LANGUAGE_LABELS[p.preferred_language] || p.preferred_language} />
           <Stat label="Calls" value={String(p.call_count)} />
           <Stat label="Last call" value={lastCall ? friendlyTime(lastCall.started_at || lastCall.created_at, true) : '—'} />

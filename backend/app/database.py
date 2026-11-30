@@ -63,6 +63,12 @@ AsyncSessionLocal = async_sessionmaker(engine, class_=AsyncSession, expire_on_co
 _NEW_COLUMNS = {
     "appointments": {
         "change_note": "VARCHAR(300)",
+        "patient_gender": "VARCHAR(10)",
+        "patient_relation": "VARCHAR(30)",
+        "gender_source": "VARCHAR(20)",
+    },
+    "patients": {
+        "gender": "VARCHAR(10)",
     },
     "follow_ups": {
         "priority": "VARCHAR(10) DEFAULT 'normal'",
