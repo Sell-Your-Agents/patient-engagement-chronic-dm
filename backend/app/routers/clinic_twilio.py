@@ -120,6 +120,30 @@ async def clinic_call_status(request: Request, db: AsyncSession = Depends(get_db
     return PlainTextResponse("OK")
 
 
+@router.post("/recording")
+async def clinic_recording_ready(request: Request, call_id: int, db: AsyncSession = Depends(get_db)):
+    """Twilio says a call recording is finished: save Twilio's link on the call record.
+
+    Staff play it through GET /api/calls/{id}/recording (the backend fetches it with the Twilio login).
+    """
+    form_data = await request.form()
+    if not validator.validate(public_request_url(request), dict(form_data), request.headers.get("X-Twilio-Signature", "")):
+        return PlainTextResponse("Unauthorized", status_code=403)
+    status = str(form_data.get("RecordingStatus", ""))
+    url = str(form_data.get("RecordingUrl", ""))
+    call = await db.get(CallLog, call_id)
+    if not call:
+        return PlainTextResponse("Call not found", status_code=404)
+    if status != "completed" or not url:
+        logger.warning(f"[{call.call_sid}] Twilio recording not saved (status {status or 'unknown'})")
+        return PlainTextResponse("OK")
+    call.recording_url = url
+    call.recording_sid = str(form_data.get("RecordingSid", ""))[:40] or None
+    await db.commit()
+    logger.info(f"[{call.call_sid}] Twilio recording saved ({form_data.get('RecordingDuration', '?')}s)")
+    return PlainTextResponse("OK")
+
+
 # ---------- Live transfer to the front desk (see services/voice/telephony.py) ----------
 
 @router.api_route("/hold", methods=["GET", "POST"])

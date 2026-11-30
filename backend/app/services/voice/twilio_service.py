@@ -30,7 +30,9 @@ logger = logging.getLogger(__name__)
 FRAME_BYTES = 160  # 20 ms of 8 kHz mu-law
 MULAW_SILENCE = b"\xff"
 SAMPLE_RATE = 8000
-DIGIT_GAP_SECONDS = 1.0  # pause between spoken digits of a phone number
+# Phone numbers are read like a person reads them: in small groups (925, 942, 4936), each digit said
+# clearly and slowly, with a pause between groups so the caller can write them down.
+DIGIT_GROUP_GAP_SECONDS = 0.9  # pause between groups
 # A lone digit sent to the TTS can be read as a decimal ("0.9"), so each digit is sent as a word.
 # Keys are the voice digits: 1 = Telugu, 2 = Hindi, 3 = English.
 DIGIT_WORDS = {
@@ -39,6 +41,18 @@ DIGIT_WORDS = {
     "1": ["సున్నా", "ఒకటి", "రెండు", "మూడు", "నాలుగు", "ఐదు", "ఆరు", "ఏడు", "ఎనిమిది", "తొమ్మిది"],
 }
 DIGIT_RUN = re.compile(r"\d(?:[\s\-,.]?\d){3,}")  # 4+ digits, possibly written "98765 43210" or "9 8 7 6"
+
+
+def digit_groups(digits: str) -> List[str]:
+    """Split a number the way people say it: 10 digits as 3-3-4 (any extra leading digits, like a 91
+    country code, as their own group); shorter numbers in threes with the last group taking the rest."""
+    if len(digits) >= 10:
+        head, main = digits[:-10], digits[-10:]
+        return ([head] if head else []) + [main[:3], main[3:6], main[6:]]
+    groups = [digits[i:i + 3] for i in range(0, len(digits), 3)]
+    if len(groups) > 1 and len(groups[-1]) == 1:  # never leave one digit alone: "1441 6" -> "144 16"
+        groups[-2:] = [groups[-2][:-1], groups[-2][-1] + groups[-1]]
+    return groups
 # A caller interim transcript this long interrupts the agent (shorter ones are often "mm" / noise)
 BARGE_IN_MIN_WORDS = 2
 # Max tokens per reply. Replies are short, but one reply can also carry hidden tokens (an appointment
@@ -54,13 +68,13 @@ STILL_THERE_LINES = {
 }
 SILENCE_GOODBYE_LINES = {
     "en": "I'll end the call now. Thank you for calling. Goodbye!",
-    "hi": "मैं अब call समाप्त कर रही हूँ। call करने के लिए धन्यवाद। नमस्ते!",
-    "te": "మీ నుంచి ఏమీ వినిపించట్లేదు, అందుకే call పెట్టేస్తున్నాను. Thank you, నమస్కారం!",
+    "hi": "आपकी आवाज़ नहीं आ रही है, इसलिए मैं अब कॉल रख रही हूँ। कॉल करने के लिए धन्यवाद। नमस्ते!",
+    "te": "మీ నుంచి ఏమీ వినిపించట్లేదు, అందుకే కాల్ పెట్టేస్తున్నాను. థాంక్యూ, నమస్కారం!",
 }
 LONG_CALL_GOODBYE_LINES = {
     "en": "I'm sorry, we have been on the call for a long time. Our clinic team will call you back if you need more help. Goodbye!",
-    "hi": "माफ़ कीजिए, call काफ़ी लंबी हो गई है। अगर और मदद चाहिए तो हमारी clinic team आपको वापस call करेगी। नमस्ते!",
-    "te": "Sorry అండి, call చాలా సేపు అయింది. ఇంకా ఏమైనా help కావాలంటే మా clinic team మీకు call చేస్తారు. నమస్కారం!",
+    "hi": "माफ़ कीजिए, कॉल काफ़ी लंबी हो गई है। अगर और मदद चाहिए तो हमारी क्लिनिक टीम आपको वापस कॉल करेगी। नमस्ते!",
+    "te": "సారీ అండి, కాల్ చాలా సేపు అయింది. ఇంకా ఏమైనా హెల్ప్ కావాలంటే మా క్లినిక్ టీమ్ మీకు కాల్ చేస్తారు. నమస్కారం!",
 }
 # A reply that clearly says goodbye ends the call even if the model forgot [[END_CALL]]
 GOODBYE_RE = re.compile(r"\b(good\s?-?bye|bye)\b|अलविदा|नमस्ते\s*[।!.]?\s*$|నమస్కారం\s*[!.]?\s*$|వీడ్కోలు|సెలవు", re.IGNORECASE)
@@ -76,7 +90,7 @@ CUT_OFF_MARK = " …(cut off: the caller started speaking)"
 FALLBACK_REPLIES = {
     "en": "Sorry, could you say that again?",
     "hi": "माफ़ कीजिए, एक बार फिर बताएँगे?",
-    "te": "Sorry, సరిగ్గా వినపడలేదు. ఇంకోసారి చెప్తారా?",
+    "te": "సారీ, సరిగ్గా వినపడలేదు. ఇంకోసారి చెప్తారా?",
 }
 
 
@@ -191,19 +205,21 @@ class CallSession:
                 pass
 
     async def _say(self, text: str, is_current: Callable[[], bool], digit: Optional[str] = None) -> bool:
-        """Say one sentence. Phone-like digit runs (4+ digits) are spoken one digit at a time with a
-        DIGIT_GAP_SECONDS pause between digits so the caller can write them down. False if interrupted."""
+        """Say one sentence. Phone-like digit runs (4+ digits) are read in groups (925, 942, 4936):
+        the digits of a group slowly in one piece, then a pause before the next group. False if interrupted."""
         pos = 0
         for match in DIGIT_RUN.finditer(text):
             before = text[pos:match.start()]
             if before.strip() and not await self._say_chunk(before, is_current, digit):
                 return False
             digits = re.sub(r"\D", "", match.group())
-            for i, d in enumerate(digits):
-                words = DIGIT_WORDS.get(digit or self.selected_digit, DIGIT_WORDS["3"])
-                if not await self._say_chunk(words[int(d)], is_current, digit):
+            words = DIGIT_WORDS.get(digit or self.selected_digit, DIGIT_WORDS["3"])
+            groups = digit_groups(digits)
+            for i, group in enumerate(groups):
+                # Commas make the voice say each digit separately and unhurried: "nine, two, five"
+                if not await self._say_chunk(", ".join(words[int(d)] for d in group), is_current, digit):
                     return False
-                if i < len(digits) - 1 and not await self._pause(DIGIT_GAP_SECONDS, is_current):
+                if i < len(groups) - 1 and not await self._pause(DIGIT_GROUP_GAP_SECONDS, is_current):
                     return False
             pos = match.end()
         rest = text[pos:]

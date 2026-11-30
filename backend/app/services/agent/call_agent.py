@@ -72,7 +72,7 @@ from app.services.scheduling.callback_service import create_follow_up
 from app.services.voice.audio_utils import decode_twilio_payload
 from app.services.voice.stt_service import DeepgramStream
 from app.services.voice.call_recorder import CallRecorder
-from app.services.voice.telephony import can_transfer, transfer_call
+from app.services.voice.telephony import can_transfer, is_twilio_call, start_call_recording, transfer_call
 from app.services.voice.twilio_service import CallSession
 
 logger = logging.getLogger(__name__)
@@ -84,8 +84,8 @@ STRIP_RE = re.compile(r"\[\[(?!END_CALL\]\])[^\]]*\]\]")
 # Said by the system if the live transfer to the front desk fails
 TRANSFER_FAILED_LINES = {
     "en": "Sorry, I couldn't connect you right now. Our clinic team will call you back soon. Is there anything else I can help you with?",
-    "hi": "माफ़ कीजिए, अभी मैं आपको जोड़ नहीं पाई। हमारी clinic team जल्द ही आपको call करेगी। क्या मैं और कुछ मदद कर सकती हूँ?",
-    "te": "క్షమించండి, ఇప్పుడు మిమ్మల్ని కనెక్ట్ చేయలేకపోయాను. మా clinic team త్వరలో మీకు call చేస్తారు. ఇంకా ఏమైనా సహాయం కావాలా?",
+    "hi": "माफ़ कीजिए, अभी मैं आपको जोड़ नहीं पाई। हमारी क्लिनिक टीम जल्द ही आपको कॉल करेगी। क्या मैं और कुछ मदद कर सकती हूँ?",
+    "te": "సారీ, ఇప్పుడు మిమ్మల్ని కనెక్ట్ చేయలేకపోయాను. మా క్లినిక్ టీమ్ త్వరలో మీకు కాల్ చేస్తారు. ఇంకా ఏమైనా హెల్ప్ కావాలా?",
 }
 
 
@@ -124,6 +124,8 @@ class CallAgentSession(CallSession):
         self.callback: Optional[FollowUp] = None
         self.human_task: Optional[FollowUp] = None
         self._questions: set = set()
+        # All unanswered questions of one call go on one follow-up (a prank caller can't create dozens)
+        self._question_task: Optional[FollowUp] = None
         self._transfer_pending = False
         self._stt_switch: Optional[asyncio.Task] = None
         # Likely Indian names for a misheard name in the caller's last reply (only for the next reply)
@@ -246,6 +248,14 @@ class CallAgentSession(CallSession):
             self._pending_notes.append("[[TRANSFER_FAILED: the request is on the clinic team's follow-up list]]")
             await self.add_turn("assistant", line)
             await self.speak(line)
+
+    async def start_twilio_recording(self) -> None:
+        """Ask Twilio to record this call; if Twilio refuses, record it on our own server instead."""
+        if await start_call_recording(self.call_sid, self.call.id):
+            return
+        if self.is_call_active and self.recorder is None:
+            self.recorder = CallRecorder(self._now())
+            logger.info(f"[{self.call_sid}] Recording this call on our server instead")
 
     async def on_auto_end(self, reason: str) -> None:
         """The call was ended because it ran too long: leave a callback for staff (silence needs none)."""
@@ -538,7 +548,14 @@ class CallAgentSession(CallSession):
         if question.lower() in self._questions:
             return
         self._questions.add(question.lower())
-        task = await self._new_follow_up(KIND_UNANSWERED, fields, question)
+        if self._question_task is not None:
+            # Another question in the same call: add it to the same follow-up
+            task = self._question_task
+            task.reason = f"{task.reason} | {question}"
+            await self.db.commit()
+        else:
+            task = await self._new_follow_up(KIND_UNANSWERED, fields, question)
+            self._question_task = task
         self._pending_notes.append(f"[[QUESTION_RECORDED #{task.id}]]")
         self._remember(f"UNANSWERED_QUESTION {len(self._questions)}:", f"follow-up #{task.id}: {question}")
 
@@ -552,9 +569,14 @@ class CallAgentSession(CallSession):
 
 
 async def save_recording_url(db: AsyncSession, call_id: int) -> None:
-    """Point the call record at its recording (played to signed-in staff via GET /api/calls/{id}/recording)."""
+    """Point the call record at its own-server recording (played to signed-in staff via GET /api/calls/{id}/recording).
+    Never replaces a Twilio recording link that is already saved."""
     try:
-        await db.execute(update(CallLog).where(CallLog.id == call_id).values(recording_url=f"/api/calls/{call_id}/recording"))
+        await db.execute(
+            update(CallLog)
+            .where(CallLog.id == call_id, CallLog.recording_url.is_(None))
+            .values(recording_url=f"/api/calls/{call_id}/recording")
+        )
         await db.commit()
     except Exception as exc:
         logger.error(f"Could not save the recording link of call #{call_id}: {exc}")
@@ -620,9 +642,14 @@ async def run_call_stream(websocket: WebSocket, call_sid: str, db: AsyncSession,
                 call.stream_sid = session.stream_sid
                 logger.info(f"[{call_sid}] Stream started: {session.stream_sid}")
                 if is_recorded(call):
-                    # Recorded on our own server: works for phone calls and browser test calls alike
-                    session.recorder = CallRecorder(session._now())
-                    logger.info(f"[{call_sid}] Recording this call")
+                    if is_twilio_call(call_sid):
+                        # Real Twilio call (phone or "Call the Agent" through Twilio): Twilio records the
+                        # whole call, including a transfer to staff. Our own recorder is only a fallback.
+                        asyncio.create_task(session.start_twilio_recording())
+                    else:
+                        # Browser practice call (no Twilio): recorded on our own server
+                        session.recorder = CallRecorder(session._now())
+                        logger.info(f"[{call_sid}] Recording this call on our server")
                 await session.add_turn("assistant", context.greeting)
                 asyncio.create_task(session.speak_parts(
                     [(text, LANGUAGE_DIGITS.get(lang, "3")) for text, lang in context.greeting_parts]

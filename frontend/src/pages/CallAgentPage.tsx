@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "../lib/apiClient";
 import { DirectCall } from "../lib/directCall";
+import { TwilioCall } from "../lib/twilioCall";
 import { apiErrorMessage } from "../hooks/useClinic";
 import {
   INTENT_LABELS,
@@ -14,6 +15,8 @@ import { PageHeader, Panel, Loader, ErrorState } from "../components/ui";
 import { BookingBadge, TranscriptView } from "../components/clinic";
 
 type Phase = "idle" | "connecting" | "live" | "ended";
+/** direct = free practice straight to the agent; twilio = a real call through Twilio */
+type Mode = "direct" | "twilio";
 
 const LOOKUP_ATTEMPTS = 30;
 
@@ -34,7 +37,8 @@ function micError(err: unknown, fallback: string) {
 
 /**
  * Talk to the agent from the browser, as if you were phoning the clinic.
- * The call goes straight from the browser to the agent (no Twilio).
+ * Two ways: "Practice call" goes straight from the browser to the agent (no Twilio, free);
+ * "Real call (Twilio)" goes through Twilio like a phone call, so transfers and Twilio recordings work.
  */
 export function CallAgentPage() {
   const status = useQuery({
@@ -53,7 +57,8 @@ export function CallAgentPage() {
   const [callId, setCallId] = useState<number | null>(null);
   const [logEntry, setLogEntry] = useState<CallLogEntry | null>(null);
   const [lookupDone, setLookupDone] = useState(false);
-  const directRef = useRef<DirectCall | null>(null);
+  const [mode, setMode] = useState<Mode>("direct");
+  const directRef = useRef<DirectCall | TwilioCall | null>(null);
 
   // Default the record box from the server setting until the user changes it
   useEffect(() => {
@@ -153,6 +158,31 @@ export function CallAgentPage() {
     }
   };
 
+  const startTwilio = async () => {
+    resetForCall();
+    const call = new TwilioCall({
+      callerNumber: callerNumber.trim(),
+      record,
+      onConnected: ({ callSid: sid }) => {
+        setCallSid(sid);
+        setPhase("live");
+      },
+      onEnded: (message) => {
+        directRef.current = null;
+        if (message) setError(message);
+        setPhase("ended");
+      },
+    });
+    directRef.current = call;
+    try {
+      await call.start();
+    } catch (err) {
+      directRef.current = null;
+      setError(micError(err, "Could not start the call through Twilio."));
+      setPhase("idle");
+    }
+  };
+
   const hangUp = () => {
     directRef.current?.hangUp();
   };
@@ -174,7 +204,7 @@ export function CallAgentPage() {
 
   const setup = status.data;
   const inCall = phase === "connecting" || phase === "live";
-  const ready = setup.direct_ready;
+  const ready = mode === "direct" ? setup.direct_ready : setup.configured;
 
   return (
     <div>
@@ -186,16 +216,58 @@ export function CallAgentPage() {
       <div className="grid g2">
         <Panel title="Place a test call">
           <div className="space-y-4 px-5 pb-5">
+            <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="How to call">
+              {(
+                [
+                  ["direct", "Practice call", "Straight to the agent. Free, no Twilio."],
+                  ["twilio", "Real call (Twilio)", "Like a phone call. Transfers and Twilio recording work."],
+                ] as const
+              ).map(([value, label, hint]) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="radio"
+                  aria-checked={mode === value}
+                  disabled={inCall}
+                  onClick={() => setMode(value)}
+                  className={`flex-1 rounded-[10px] border p-3 text-left ${
+                    mode === value
+                      ? "border-brand-500 bg-brand-50"
+                      : "border-line-soft"
+                  }`}
+                >
+                  <b className="block text-sm text-ink">{label}</b>
+                  <span className="text-xs text-ink-muted">{hint}</span>
+                </button>
+              ))}
+            </div>
+
             <p className="text-sm text-ink-soft">
-              Your microphone talks straight to the agent. Use headphones to
-              avoid echo. The call appears in Call Records like any other call.
+              {mode === "direct"
+                ? "Your microphone talks straight to the agent. Use headphones to avoid echo."
+                : "The call goes through Twilio, exactly like a patient phoning the clinic. Each call costs a little Twilio credit. Use headphones to avoid echo."}{" "}
+              The call appears in Call Records like any other call.
             </p>
 
-            {!ready && (
+            {!ready && mode === "direct" && (
               <p className="warnbox">
                 Add to backend/.env and restart the backend:{" "}
                 <b>{setup.direct_missing.join(", ")}</b>
               </p>
+            )}
+            {!ready && mode === "twilio" && (
+              <div className="warnbox space-y-1.5">
+                <p>
+                  Twilio calling is not set up yet. Add to backend/.env and
+                  restart the backend: <b>{setup.missing.join(", ")}</b>
+                </p>
+                <p>
+                  In Twilio, create a TwiML App with Voice URL{" "}
+                  <b className="break-all">{setup.voice_url}</b> and Status
+                  callback <b className="break-all">{setup.status_url}</b> (both
+                  POST).
+                </p>
+              </div>
             )}
 
             <label className="block" htmlFor="caller-number">
@@ -254,7 +326,7 @@ export function CallAgentPage() {
             <div className="flex flex-wrap items-center gap-3">
               {!inCall ? (
                 <button
-                  onClick={startDirect}
+                  onClick={mode === "direct" ? startDirect : startTwilio}
                   disabled={!ready}
                   className="btn p"
                 >

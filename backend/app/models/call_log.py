@@ -50,7 +50,10 @@ class CallLog(Base):
     transcript: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     structured_summary: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    # Twilio-recorded calls: Twilio's link to the recording (played to staff through GET /api/calls/{id}/recording).
+    # Browser practice calls recorded on our own server: "/api/calls/{id}/recording" (a file in RECORDINGS_DIR).
     recording_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    recording_sid: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
     started_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     ended_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     duration_seconds: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)

@@ -1,9 +1,10 @@
 """Call records: every call the agent answered, with its structured record and transcript."""
+import logging
 from datetime import datetime, timezone
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,7 +17,9 @@ from app.models.callback_schedule import FollowUp
 from app.models.patient import Patient
 from app.models.user import User
 from app.services.voice.call_recorder import recording_path
+from app.services.voice.telephony import fetch_twilio_recording, is_twilio_recording_url
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/calls", tags=["calls"])
 
 
@@ -217,8 +220,23 @@ async def get_call(call_log_id: int, db: AsyncSession = Depends(get_db), _: User
 
 @router.get("/{call_log_id}/recording")
 async def call_recording(call_log_id: int, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
-    """The call's recording (WAV), for signed-in clinic staff only."""
+    """The call's recording, for signed-in clinic staff only.
+
+    Twilio-recorded calls: fetched from Twilio with the account login (MP3).
+    Browser practice calls: the WAV file our server recorded.
+    """
     call = await db.get(CallLog, call_log_id)
+    if call and is_twilio_recording_url(call.recording_url):
+        try:
+            audio = await fetch_twilio_recording(call.recording_url)
+        except Exception as exc:
+            logger.error(f"Could not fetch the Twilio recording of call #{call_log_id}: {exc}")
+            raise HTTPException(status_code=502, detail="Could not load the recording from Twilio")
+        return Response(
+            content=audio,
+            media_type="audio/mpeg",
+            headers={"Content-Disposition": f'inline; filename="{call_ref(call_log_id)}.mp3"'},
+        )
     path = recording_path(call_log_id)
     if not call or not call.recording_url or not path.is_file():
         raise HTTPException(status_code=404, detail="No recording for this call")
