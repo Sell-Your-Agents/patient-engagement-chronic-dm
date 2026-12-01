@@ -279,8 +279,21 @@ function CallsChart({ data }: { data: DashboardData }) {
 }
 
 /** Share of calls per category, largest first with "Other" always last; each row opens Call Records filtered to it. */
+/** Patient Inquiries in priority order: what staff must act on soonest comes first. */
+const INTENT_ORDER = [
+  'emergency',
+  'appointment_booking',
+  'human_assistance',
+  'appointment_change',
+  'missed_call_callback',
+  'doctor_enquiry',
+  'clinic_info',
+]
+
 function ShareBars({ counts, labels, empty, days }: { counts: Record<string, number>; labels: Record<string, string>; empty: string; days: number }) {
-  const rows = Object.entries(counts).sort((a, b) => (a[0] === 'other' ? 1 : b[0] === 'other' ? -1 : b[1] - a[1]))
+  // Fixed priority order (most urgent first); "Other" always last; any unknown reason just before Other
+  const rank = (key: string) => (key === 'other' ? 999 : INTENT_ORDER.indexOf(key) === -1 ? 998 : INTENT_ORDER.indexOf(key))
+  const rows = Object.entries(counts).sort((a, b) => rank(a[0]) - rank(b[0]) || b[1] - a[1])
   const total = rows.reduce((sum, [, n]) => sum + n, 0)
   const range = days <= 1 ? 'today' : days <= 7 ? '7d' : days <= 30 ? '30d' : 'all'
   if (!total) return <div className="px-4 pb-5 text-[13px] text-ink-muted">{empty}</div>
