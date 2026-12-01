@@ -16,6 +16,22 @@ export function todayLabel() {
   return new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
 }
 
+/** "Tuesday, 1 December 2026 · 2:45 PM", kept current (ticks every few seconds, so the minute and the day roll over on their own). */
+function DateTimeLine() {
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(new Date()), 5000)
+    return () => window.clearInterval(t)
+  }, [])
+  const date = now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+  const time = now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+  return (
+    <div className="date">
+      {date} · <span className="tabular-nums">{time}</span>
+    </div>
+  )
+}
+
 export function PageHeader({
   title,
   subtitle,
@@ -35,7 +51,7 @@ export function PageHeader({
             <Icon name="menu" className="h-[18px] w-[18px]" />
           </button>
           <div className="min-w-0">
-            <div className="date">{todayLabel()}</div>
+            <DateTimeLine />
             <h1 className="truncate">{title}</h1>
           </div>
         </div>

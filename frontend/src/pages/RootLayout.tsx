@@ -105,7 +105,7 @@ function AppShell() {
     (f) => f.priority === "urgent",
   );
   const badges: Record<Badge, number> = {
-    // Same number as the "To call back" tab (one per call) and the dashboard card
+    // Same number as the "Follow up" tab (one per call) and the dashboard card
     followups: countFollowUpRows(followUps || []),
     // Same as the Pending chip on Appointments (cancel requests are counted on Follow-ups)
     appointments: (pendingAppts || []).length,
@@ -190,7 +190,8 @@ function AppShell() {
           <i
             className="bd"
             style={
-              item.badge === "followups" && urgentFollowUps
+              // Urgent follow-ups: a stronger red; on the active page the badge is white with red text, like the others
+              item.badge === "followups" && urgentFollowUps && !active
                 ? { background: "var(--bad)" }
                 : undefined
             }
@@ -245,6 +246,17 @@ function AppShell() {
         <nav className="sidenav" aria-label="Main">
           {NAV_ITEMS.map(navLink)}
         </nav>
+        <div className="side-foot">
+          <button
+            type="button"
+            className="nv signout"
+            onClick={() => useAuthStore.getState().logout()}
+          >
+            <Icon name="logout" className="h-[18px] w-[18px]" />
+            <span>Sign out</span>
+            <i className="tip">Sign out</i>
+          </button>
+        </div>
       </aside>
 
       <main>

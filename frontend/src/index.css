@@ -134,6 +134,12 @@ h1, h2, h3 { text-wrap: balance; line-height: 1.15; }
   background: var(--ink); color: var(--bg); font-size: 12px; font-weight: 700; padding: 5px 9px; border-radius: 7px; white-space: nowrap; box-shadow: var(--lift); z-index: 60; font-style: normal;
 }
 .app.mini .nv:hover .tip { display: block; }
+/* Confirm / reschedule box: field labels in full ink so they read clearly */
+.dark-labels .lbl { color: var(--ink); }
+/* Sign out, pinned to the bottom of the sidebar */
+.side-foot { margin-top: auto; padding: 12px; border-top: 1px solid var(--line); }
+.nv.signout { color: var(--bad); }
+.nv.signout:hover { background: color-mix(in srgb, var(--bad) 10%, transparent); color: var(--bad); }
 .agent { margin: 14px 12px 0; border-radius: 12px; background: var(--side-2); padding: 14px; border: 1px solid var(--line); }
 .agent .row { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--side-dim); }
 .live { display: inline-flex; align-items: center; gap: 6px; color: var(--ok); font-weight: 700; font-size: 11px; }
