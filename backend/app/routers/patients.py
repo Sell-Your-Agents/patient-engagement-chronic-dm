@@ -20,12 +20,15 @@ from app.routers.clinic import normalize_phone
 router = APIRouter(prefix="/api/patients", tags=["patients"])
 
 LANGUAGE_PATTERN = "^(en|hi|te)$"
+# male | female; an empty string clears it (not known)
+GENDER_PATTERN = "^(male|female)?$"
 
 
 class PatientCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     phone_number: str = Field(min_length=6, max_length=20)
     preferred_language: str = Field("en", pattern=LANGUAGE_PATTERN)
+    gender: Optional[str] = Field(None, pattern=GENDER_PATTERN)
     notes: Optional[str] = Field(None, max_length=2000)
 
 
@@ -33,6 +36,7 @@ class PatientUpdate(BaseModel):
     name: Optional[str] = Field(None, min_length=1, max_length=120)
     phone_number: Optional[str] = Field(None, min_length=6, max_length=20)
     preferred_language: Optional[str] = Field(None, pattern=LANGUAGE_PATTERN)
+    gender: Optional[str] = Field(None, pattern=GENDER_PATTERN)
     notes: Optional[str] = Field(None, max_length=2000)
 
 
@@ -41,6 +45,8 @@ class PatientResponse(BaseModel):
     name: str
     phone_number: str
     preferred_language: str
+    # male | female, from a call (null when not known)
+    gender: Optional[str] = None
     notes: Optional[str]
     created_at: datetime
     updated_at: datetime
@@ -120,6 +126,7 @@ async def create_patient(data: PatientCreate, db: AsyncSession = Depends(get_db)
         name=data.name.strip(),
         phone_number=normalize_phone(data.phone_number),
         preferred_language=data.preferred_language,
+        gender=data.gender or None,
         notes=data.notes,
     )
     db.add(patient)
@@ -165,6 +172,8 @@ async def update_patient(
         patient.phone_number = normalize_phone(data.phone_number)
     if data.preferred_language is not None:
         patient.preferred_language = data.preferred_language
+    if data.gender is not None:
+        patient.gender = data.gender or None
     if data.notes is not None:
         patient.notes = data.notes
     try:

@@ -85,7 +85,7 @@ export function FollowUpsPage() {
     .filter((t) => (!kind || t.kind === kind) && (!patientId || t.patient_id === patientId))
     .sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0))
   // One row per call. A call is "to call back" while any of its tasks is open, and "done" once all are finished,
-  // so To call back + Done = All.
+  // so Follow up + Done = All.
   const allGroups = groupByCall(all)
   const pending = groupByCall(all.filter((t) => t.status === 'pending'))
   const finished = allGroups.filter((g) => g.pending.length === 0)
@@ -115,7 +115,7 @@ export function FollowUpsPage() {
             <div className="tabs">
               {(
                 [
-                  ['pending', 'To call back', pending.length],
+                  ['pending', 'Follow up', pending.length],
                   ['done', 'Done', finished.length],
                   ['all', 'All', allGroups.length],
                 ] as const
@@ -139,9 +139,9 @@ export function FollowUpsPage() {
                 setKind(e.target.value)
                 setPage(1)
               }}
-              aria-label="Call outcome"
+              aria-label="Follow-up type"
             >
-              <option value="">All call outcomes</option>
+              <option value="">All follow-up types</option>
               {Object.entries(FOLLOW_UP_KIND_LABELS).map(([k, v]) => (
                 <option key={k} value={k}>
                   {v}
@@ -202,7 +202,8 @@ export function FollowUpsPage() {
                   const pr = PRIORITY_PILL[g.priority] || PRIORITY_PILL.normal!
                   const isUrgent = g.priority === 'urgent' && g.pending.length > 0
                   // The appointment this follow-up is about (confirm, cancel or a patient's reschedule): the button opens exactly that one
-                  const apptItem = g.pending.find((i) => i.appointment_id || i.kind === 'confirm_appointment' || i.kind === 'cancel_request')
+                  // (a finished row still points at its appointment, so Done can open it)
+                  const apptItem = (g.pending.length ? g.pending : g.items).find((i) => i.appointment_id || i.kind === 'confirm_appointment' || i.kind === 'cancel_request')
                   const apptSearch = apptItem?.appointment_id
                     ? { open: apptItem.appointment_id, from: 'follow-ups' as const }
                     : apptItem?.call_log_id
@@ -272,7 +273,7 @@ export function FollowUpsPage() {
                       </td>
                       <td>
                         <div className="row-acts">
-                          {apptSearch && (
+                          {apptSearch && g.pending.length > 0 && (
                             <Link to="/appointments" search={apptSearch} className="btn sm p" title="Open this patient's appointment: confirm, reschedule or cancel it there">
                               View appointment
                             </Link>
@@ -288,7 +289,24 @@ export function FollowUpsPage() {
                           )}
                           {g.pending.length === 0 && (
                             <>
-                              <span className="pill ok dotted">{t.status === 'cancelled' ? 'Closed' : 'Done'}</span>
+                              {/* Done opens the details: the appointment when there is one, otherwise the call */}
+                              {apptSearch ? (
+                                <Link to="/appointments" search={apptSearch} className="pill ok dotted hover:underline" title="Open the appointment details">
+                                  {t.status === 'cancelled' ? 'Closed' : 'Done'} →
+                                </Link>
+                              ) : t.call_log_id ? (
+                                <Link
+                                  to="/calls/$id"
+                                  params={{ id: String(t.call_log_id) }}
+                                  search={{ from: 'follow-ups' }}
+                                  className="pill ok dotted hover:underline"
+                                  title="Open the call details: summary, transcript and recording"
+                                >
+                                  {t.status === 'cancelled' ? 'Closed' : 'Done'} →
+                                </Link>
+                              ) : (
+                                <span className="pill ok dotted">{t.status === 'cancelled' ? 'Closed' : 'Done'}</span>
+                              )}
                               <button className="btn sm" disabled={reopening} onClick={() => reopen(g.items)}>
                                 Reopen
                               </button>

@@ -1,8 +1,9 @@
 """Indian names on calls: the speech-to-text name boost, and the misheard-name matcher.
 
-Two jobs, one name file:
+Two jobs, one set of name lists (below: male, female, unisex and surnames, each in alphabetical order):
 1. STT_KEYTERMS: a short list of common names sent to Deepgram, so it hears them right (stt_service.py).
 2. IndianNameMatcher: fixes names Deepgram still gets wrong (below).
+The same lists tell a patient's gender from their name (gender_inference.py).
 
 Phone audio (8 kHz) often turns Indian names into English-looking words: "sir ish" for Suresh,
 "lux me" for Lakshmi, "bouncy" for Vamsi. After the agent asks for a name, the caller's reply is
@@ -25,39 +26,216 @@ from typing import Dict, List, Optional, Tuple
 # 1. NAME LISTS
 # ==============================================================================
 
-# South Indian (Telugu, Tamil, Kannada, Malayalam)
-SOUTH_INDIAN_NAMES: List[str] = [
-    # Male
-    'Aarav', 'Abhilash', 'Abhinav', 'Abhishek', 'Adarsh', 'Aditya', 'Advait', 'Ajay', 'Akhil', 'Akshay', 'Amar', 'Amarnath', 'Amit', 'Amogh', 'Anand', 'Ananth', 'Anil', 'Anirudh', 'Anish', 'Anjan', 'Anjaneyulu', 'Ankit', 'Ankush', 'Anoop', 'Anudeep', 'Anurag', 'Apparao', 'Aravind', 'Arjun', 'Arun', 'Arvind', 'Ashish', 'Ashok', 'Ashwin', 'Avinash', 'Babu', 'Baburao', 'Balaji', 'Balaram', 'Bhanu', 'Bharath', 'Bhargav', 'Bhaskar', 'Bhavan', 'Bheem', 'Bhupathi', 'Chaitanya', 'Chakradhar', 'Chakri', 'Chandan', 'Chandra', 'Chandrasekhar', 'Charan', 'Chetan', 'Chinna', 'Chiranjeevi', 'Damodar', 'Darshan', 'Dattatreya', 'Deepak', 'Dev', 'Deva', 'Devendra', 'Dhanush', 'Dharma', 'Dheeraj', 'Dilip', 'Dinesh', 'Divakar', 'Durga', 'Durgaprasad', 'Eshwar', 'Gajendra', 'Ganesh', 'Gangadhar', 'Gautam', 'Giridhar', 'Girish', 'Gopal', 'Gopi', 'Gopikrishna', 'Goutham', 'Govardhan', 'Govind', 'Guru', 'Gurumurthy', 'Harish', 'Harsha', 'Harshavardhan', 'Hemanth', 'Himanshu', 'Hrithik', 'Indra', 'Jagadeesh', 'Jagadish', 'Jagan', 'Jai', 'Jaideep', 'Janardhan', 'Jaswanth', 'Jay', 'Jayakumar', 'Jayanth', 'Jayaprakash', 'Jeevan', 'Jitendra', 'Kailash', 'Kalyan', 'Kamal', 'Kamalakar', 'Kamesh', 'Kanak', 'Karthik', 'Karthikeya', 'Kasi', 'Kaushik', 'Keshav', 'Kiran', 'Kishore', 'Koti', 'Kranthi', 'Krishna', 'Krishnamraju', 'Krishnamurthy', 'Kumar', 'Kushal', 'Lakshman', 'Lakshminarayana', 'Lalith', 'Lokesh', 'Madhav', 'Madhu', 'Madhusudhan', 'Mahendra', 'Mahesh', 'Mallikarjun', 'Mani', 'Manideep', 'Manikanta', 'Manish', 'Manohar', 'Manoj', 'Maruthi', 'Mohan', 'Mohanrao', 'Mouli', 'Mukesh', 'Murali', 'Muralikrishna', 'Murthy', 'Naga', 'Nagaraj', 'Nagaraju', 'Nagendra', 'Nagesh', 'Nageswararao', 'Nanda', 'Nandakishore', 'Nandan', 'Narasimha', 'Narasimharao', 'Narayana', 'Narendra', 'Naresh', 'Naveen', 'Navneet', 'Nihal', 'Nikhil', 'Nilesh', 'Niranjan', 'Nishanth', 'Nithin', 'Omkar', 'Padmanabhan', 'Pavan', 'Pavankumar', 'Phani', 'Phanindra', 'Prabhakar', 'Prabhath', 'Prabhu', 'Pradeep', 'Pradyumna', 'Prahlad', 'Prajwal', 'Prakash', 'Pramod', 'Pranav', 'Pranay', 'Prasad', 'Prashanth', 'Pratap', 'Praveen', 'Prem', 'Premkumar', 'Prithvi', 'Puneeth', 'Purushotham', 'Raghav', 'Raghava', 'Raghavendra', 'Raghu', 'Raghuram', 'Rahul', 'Raj', 'Raja', 'Rajasekhar', 'Rajeev', 'Rajendra', 'Rajesh', 'Rajeshwar', 'Rajiv', 'Raju', 'Rakesh', 'Ram', 'Rama', 'Ramachandra', 'Ramakrishna', 'Ramana', 'Ramanjaneyulu', 'Ramesh', 'Ramkumar', 'Ramu', 'Ranga', 'Rangarao', 'Ranjith', 'Rathan', 'Ratnakar', 'Ravi', 'Ravichandra', 'Ravikumar', 'Ravindra', 'Raviteja', 'Rishi', 'Rithvik', 'Rohan', 'Rohit', 'Roopesh', 'Roshan', 'Rudra', 'Sagar', 'Sahil', 'Sai', 'Saicharan', 'Saikiran', 'Saikumar', 'Sainath', 'Saiprasad', 'Saiteja', 'Sajjan', 'Saketh', 'Samrat', 'Sandeep', 'Sanjay', 'Sanjeev', 'Sankalp', 'Sankar', 'Sankara', 'Santhosh', 'Sarath', 'Saravanan', 'Sasidhar', 'Satish', 'Satya', 'Satyanarayana', 'Satyaprasad', 'Saurabh', 'Sekhar', 'Seshadri', 'Seshu', 'Shankar', 'Shanmukh', 'Sharath', 'Shashank', 'Shashi', 'Shirish', 'Sirish', 'Shiva', 'Shivaji', 'Shivakumar', 'Shivanand', 'Shravan', 'Shreyas', 'Shyam', 'Siddharth', 'Siddhartha', 'Siva', 'Sivakumar', 'Sivaprasad', 'Sivaram', 'Sivareddy', 'Sohan', 'Somasekhar', 'Someswar', 'Sravan', 'Sree', 'Sreedhar', 'Sreekanth', 'Sreenivas', 'Sreenivasulu', 'Sreeram', 'Sri', 'Sridhar', 'Srihari', 'Srikanth', 'Srinath', 'Srinivas', 'Srinivasarao', 'Sriram', 'Subbarao', 'Subhash', 'Subrahmanyam', 'Subramanyam', 'Sudhakar', 'Sudheer', 'Suhas', 'Suman', 'Sumanth', 'Sumit', 'Sundar', 'Sunil', 'Suraj', 'Surendra', 'Suresh', 'Surya', 'Suryanarayana', 'Suryaprakash', 'Sushanth', 'Swamy', 'Tarun', 'Teja', 'Tejas', 'Thirupathi', 'Tilak', 'Tirumala', 'Tirupati', 'Trinath', 'Uday', 'Udaykumar', 'Umamahesh', 'Umesh', 'Upendra', 'Vamshi', 'Vamsi', 'Vamsikrishna', 'Varun', 'Vasant', 'Vasanth', 'Vasu', 'Vasudev', 'Veera', 'Veerabhadra', 'Veeraraju', 'Venkat', 'Venkata', 'Venkatachalam', 'Venkataramana', 'Venkatarao', 'Venkatesh', 'Venkateswarlu', 'Venu', 'Venugopal', 'Vicky', 'Vidyasagar', 'Vignesh', 'Vihaan', 'Vijay', 'Vijayakumar', 'Vikas', 'Vikram', 'Vinay', 'Vinayak', 'Vineeth', 'Vinith', 'Vinod', 'Vishal', 'Vishnu', 'Vishwanath', 'Vivek', 'Yash', 'Yashwanth', 'Yogesh', 'Yugandhar',
-    # Female
-    'Aadhya', 'Aaradhya', 'Aarti', 'Abhinaya', 'Abhirami', 'Aditi', 'Aishwarya', 'Akhila', 'Akshara', 'Akshaya', 'Alekhya', 'Amala', 'Ambika', 'Amrutha', 'Anagha', 'Ananya', 'Anasuya', 'Anitha', 'Anjali', 'Anjana', 'Ankitha', 'Annapurna', 'Anu', 'Anuhya', 'Anupama', 'Anuradha', 'Anusha', 'Anushka', 'Aparna', 'Apoorva', 'Archana', 'Aruna', 'Arundhati', 'Asha', 'Ashwini', 'Avanthi', 'Bala', 'Bhanupriya', 'Bharathi', 'Bhargavi', 'Bhavana', 'Bhavani', 'Bhavya', 'Bindu', 'Brinda', 'Chaitra', 'Chandana', 'Chandini', 'Chandrika', 'Charitha', 'Charulatha', 'Chaya', 'Chitra', 'Daksha', 'Deepa', 'Deepika', 'Deepthi', 'Devi', 'Devika', 'Dhanalakshmi', 'Dhanya', 'Dharani', 'Divya', 'Eshwari', 'Ganga', 'Gayathri', 'Geetha', 'Geethanjali', 'Girija', 'Gowri', 'Gowthami', 'Harika', 'Harini', 'Haritha', 'Harshitha', 'Hema', 'Hemalatha', 'Himabindu', 'Indira', 'Indu', 'Indumathi', 'Jahnavi', 'Jaya', 'Jayalakshmi', 'Jayanthi', 'Jayasree', 'Jhansi', 'Joshna', 'Jyothi', 'Jyothsna', 'Kalyani', 'Kamakshi', 'Kamala', 'Kameswari', 'Kanaka', 'Kanchana', 'Kanya', 'Karthika', 'Kasturi', 'Kaveri', 'Kavitha', 'Kavya', 'Keerthana', 'Keerthi', 'Kokila', 'Komal', 'Komali', 'Kousalya', 'Krishnaveni', 'Krupa', 'Kumari', 'Kusuma', 'Lakshmi', 'Lakshmiprasanna', 'Lalitha', 'Lasya', 'Latha', 'Lavanya', 'Leela', 'Leelavathi', 'Lekha', 'Likitha', 'Lohitha', 'Madhavi', 'Madhulika', 'Madhumathi', 'Madhuri', 'Maha', 'Mahalakshmi', 'Maheswari', 'Malathi', 'Malavika', 'Mallika', 'Mamatha', 'Manasa', 'Mandakini', 'Mangamma', 'Manisha', 'Manjula', 'Manogna', 'Meena', 'Meenakshi', 'Meghana', 'Menaka', 'Mounika', 'Mrudula', 'Nagalakshmi', 'Nagamani', 'Nalini', 'Namratha', 'Nandini', 'Navya', 'Nayana', 'Neelima', 'Neeraja', 'Neha', 'Niharika', 'Nikhila', 'Nikitha', 'Nirmala', 'Nisha', 'Nishitha', 'Nithya', 'Niveditha', 'Padma', 'Padmaja', 'Padmavathi', 'Pallavi', 'Parvathi', 'Pavani', 'Pavithra', 'Pooja', 'Poojitha', 'Poonam', 'Poornima', 'Prabhavathi', 'Pragathi', 'Prameela', 'Pramila', 'Pranathi', 'Pranavi', 'Pranitha', 'Prasanna', 'Prashanthi', 'Prathima', 'Prathyusha', 'Pravalika', 'Praveena', 'Preethi', 'Prema', 'Priya', 'Priyanka', 'Pushpa', 'Pushpalatha', 'Radha', 'Radhika', 'Ragini', 'Rajeswari', 'Rajitha', 'Ramadevi', 'Ramani', 'Ramya', 'Rani', 'Ranjani', 'Ranjitha', 'Rashmi', 'Rathna', 'Ravali', 'Ravalika', 'Rekha', 'Renuka', 'Reshma', 'Revathi', 'Rishitha', 'Rohini', 'Roja', 'Roopa', 'Roshini', 'Rukmini', 'Sadhana', 'Sahasra', 'Sahithi', 'Sailaja', 'Saisree', 'Sakshi', 'Sandhya', 'Sangeetha', 'Sanjana', 'Santhi', 'Santhoshi', 'Sarada', 'Sarala', 'Saraswathi', 'Saritha', 'Sarojini', 'Sathvika', 'Satyavathi', 'Saumya', 'Savitha', 'Seetha', 'Shailaja', 'Shakuntala', 'Shalini', 'Shamala', 'Shanthi', 'Sharada', 'Sharanya', 'Sharmila', 'Sheetal', 'Shilpa', 'Shirisha', 'Shivani', 'Shobha', 'Shraddha', 'Shravani', 'Shravya', 'Shreya', 'Shruthi', 'Shwetha', 'Siddhi', 'Sindhu', 'Sindhuja', 'Sireesha', 'Sirisha', 'Sita', 'Sivani', 'Smitha', 'Sneha', 'Snehalatha', 'Sowjanya', 'Sowmya', 'Spandana', 'Sravani', 'Sravanthi', 'Sreedevi', 'Sreeja', 'Sreelatha', 'Sreelekha', 'Sreenidhi', 'Sreevani', 'Sridevi', 'Srilakshmi', 'Srilatha', 'Srivalli', 'Srivani', 'Srividya', 'Subbalakshmi', 'Subhashini', 'Suchitra', 'Sudha', 'Sudharani', 'Suguna', 'Suhasini', 'Sujatha', 'Sukanya', 'Sulochana', 'Sumalatha', 'Sumathi', 'Sumedha', 'Sunanda', 'Sunitha', 'Supriya', 'Surabhi', 'Surekha', 'Susheela', 'Sushma', 'Sushmitha', 'Swapna', 'Swarna', 'Swarnalatha', 'Swathi', 'Swetha', 'Tanmayi', 'Tanuja', 'Tanvi', 'Tejaswi', 'Tejaswini', 'Thulasi', 'Triveni', 'Tulasi', 'Udaya', 'Uma', 'Umadevi', 'Urmila', 'Usha', 'Usharani', 'Vaidehi', 'Vaishnavi', 'Vandana', 'Vani', 'Vanitha', 'Varalakshmi', 'Varsha', 'Varshini', 'Vasantha', 'Vasavi', 'Vasundhara', 'Vedavathi', 'Veena', 'Vennela', 'Vidya', 'Vijaya', 'Vijayalakshmi', 'Vimala', 'Vinaya', 'Vineela', 'Vinitha', 'Vinoda', 'Vishali', 'Vishnupriya', 'Yamini', 'Yamuna', 'Yashoda',
+# Every name in its usual English spelling, each list in alphabetical order. A name goes in one list only.
+# gender_inference.py uses these lists to tell a patient's gender from their name.
+
+# Male first names
+MALE_NAMES: List[str] = [
+    'Aadesh', 'Aadil', 'Aakash', 'Aamir', 'Aarav', 'Aaron', 'Aaryan', 'Aashish', 'Abdul', 'Abdullah', 'Abel',
+    'Abhay', 'Abhilash', 'Abhinav', 'Abhishek', 'Abraham', 'Adarsh', 'Adil', 'Aditya', 'Advait', 'Aftab', 'Ahmed',
+    'Ajay', 'Ajit', 'Akash', 'Akbar', 'Akhil', 'Akhilesh', 'Akram', 'Akshay', 'Alam', 'Alan', 'Albert', 'Alex',
+    'Alexander', 'Alfred', 'Ali', 'Allen', 'Alok', 'Altaf', 'Alvin', 'Aman', 'Amar', 'Amarjeet', 'Amarnath',
+    'Ameer', 'Amit', 'Amitabh', 'Amjad', 'Amogh', 'Amrit', 'Amritpal', 'Anand', 'Ananth', 'Andrew', 'Anil',
+    'Anirban', 'Anirudh', 'Anish', 'Anjan', 'Anjaneyulu', 'Ankit', 'Ankur', 'Ankush', 'Anmol', 'Anoop', 'Ansar',
+    'Ansh', 'Anshul', 'Anshuman', 'Anthony', 'Antony', 'Anudeep', 'Anup', 'Anupam', 'Anurag', 'Anwar', 'Apparao',
+    'Aravind', 'Arbaz', 'Arif', 'Arjun', 'Armaan', 'Arnold', 'Arpit', 'Arshad', 'Arthur', 'Arun', 'Arvind', 'Aryan',
+    'Asad', 'Ashfaq', 'Ashish', 'Ashok', 'Ashraf', 'Ashutosh', 'Ashwin', 'Asif', 'Aslam', 'Atharva', 'Atif', 'Atul',
+    'Augustine', 'Austin', 'Avinash', 'Avtar', 'Ayaz', 'Ayush', 'Ayushman', 'Azad', 'Azhar', 'Azim', 'Bablu',
+    'Babu', 'Baburao', 'Badal', 'Bahadur', 'Balaji', 'Balaram', 'Balbir', 'Baldev', 'Baljit', 'Balram', 'Balwant',
+    'Banwari', 'Basant', 'Bashir', 'Benjamin', 'Benny', 'Benson', 'Bernard', 'Bhagat', 'Bhagwan', 'Bharat',
+    'Bharath', 'Bhargav', 'Bhaskar', 'Bhavan', 'Bhavesh', 'Bheem', 'Bhola', 'Bhupathi', 'Bhupendra', 'Bhupesh',
+    'Bijay', 'Biju', 'Bikash', 'Bikram', 'Bilal', 'Bimal', 'Binod', 'Binu', 'Bipin', 'Birendra', 'Bobby', 'Bosco',
+    'Brian', 'Brijesh', 'Chaitanya', 'Chakradhar', 'Chakri', 'Chandan', 'Chander', 'Chandrakant', 'Chandraprakash',
+    'Chandrasekhar', 'Charan', 'Charanjit', 'Charles', 'Chetan', 'Chinna', 'Chirag', 'Chiranjeevi', 'Christopher',
+    'Clement', 'Cyril', 'Dalbir', 'Dalip', 'Damodar', 'Daniel', 'Danish', 'Darshan', 'Dattatreya', 'David', 'Daya',
+    'Dayanand', 'Debashish', 'Deepak', 'Deepanshu', 'Dennis', 'Derek', 'Dev', 'Deva', 'Devendra', 'Devesh',
+    'Dhananjay', 'Dhanush', 'Dharma', 'Dharmendra', 'Dheeraj', 'Dhruv', 'Digvijay', 'Dilawar', 'Dildar', 'Dilip',
+    'Dinesh', 'Divakar', 'Divyanshu', 'Diwakar', 'Dominic', 'Durgaprasad', 'Durgesh', 'Edward', 'Edwin', 'Ehsan',
+    'Ekansh', 'Elias', 'Emmanuel', 'Eric', 'Eshwar', 'Faiz', 'Faizan', 'Farhan', 'Farooq', 'Felix', 'Fernando',
+    'Feroz', 'Firoz', 'Francis', 'Gabriel', 'Gagan', 'Gajendra', 'Ganesh', 'Gangadhar', 'Gaurav', 'Gautam',
+    'George', 'Ghanshyam', 'Gilbert', 'Giridhar', 'Girish', 'Gobind', 'Godwin', 'Gopal', 'Gopi', 'Gopikrishna',
+    'Gourav', 'Goutham', 'Govardhan', 'Govind', 'Gregory', 'Gulshan', 'Gulzar', 'Gurbachan', 'Gurcharan', 'Gurjant',
+    'Gurnam', 'Gursevak', 'Guru', 'Gurumurthy', 'Habib', 'Haider', 'Hameed', 'Hamid', 'Hanif', 'Hansraj', 'Hanuman',
+    'Hardik', 'Harendra', 'Haresh', 'Hari', 'Harish', 'Harkirat', 'Harpal', 'Harsh', 'Harsha', 'Harshavardhan',
+    'Harshit', 'Hasan', 'Hashim', 'Hemant', 'Hemanth', 'Henry', 'Himanshu', 'Hitesh', 'Hrithik', 'Hussain',
+    'Ibrahim', 'Idris', 'Ikram', 'Iliyas', 'Imran', 'Inder', 'Inderpal', 'Indra', 'Indrajeet', 'Iqbal', 'Irfan',
+    'Irshad', 'Isaac', 'Ishaan', 'Ishwar', 'Ismail', 'Jacob', 'Jafar', 'Jagadeesh', 'Jagadish', 'Jagan', 'Jagdeep',
+    'Jagdish', 'Jagjit', 'Jagmohan', 'Jai', 'Jaideep', 'Jaipal', 'Jaiprakash', 'James', 'Janardhan', 'Jason',
+    'Jaspal', 'Jaswant', 'Jaswanth', 'Javed', 'Jawahar', 'Jay', 'Jayakumar', 'Jayant', 'Jayanth', 'Jayaprakash',
+    'Jayesh', 'Jeet', 'Jeetendra', 'Jeevan', 'Jerome', 'Jijo', 'Jinto', 'Jitendra', 'Jithin', 'Jobin', 'Joel',
+    'Joginder', 'John', 'Johnson', 'Jomon', 'Jonathan', 'Jose', 'Joseph', 'Joshua', 'Jude', 'Junaid', 'Justin',
+    'Kabir', 'Kailash', 'Kaleem', 'Kalpesh', 'Kalyan', 'Kamal', 'Kamalakar', 'Kamesh', 'Kamlesh', 'Kamran',
+    'Kanhaiya', 'Kapil', 'Karam', 'Karamjit', 'Karan', 'Karim', 'Karthik', 'Karthikeya', 'Kartik', 'Kartikeya',
+    'Kashif', 'Kasi', 'Kaushal', 'Kaushik', 'Keshav', 'Kevin', 'Khalid', 'Khushwant', 'Kishan', 'Kishore', 'Koti',
+    'Kranthi', 'Krishna', 'Krishnamraju', 'Krishnamurthy', 'Kuldeep', 'Kulwant', 'Kumar', 'Kunal', 'Kundan',
+    'Kushal', 'Lakshay', 'Lakshman', 'Lakshminarayana', 'Lalit', 'Lalith', 'Lawrence', 'Laxman', 'Leo', 'Lijo',
+    'Lionel', 'Lokesh', 'Louis', 'Lucas', 'Luke', 'Madan', 'Madhav', 'Madhusudhan', 'Mahavir', 'Mahendra', 'Mahesh',
+    'Mahipal', 'Majid', 'Malkeet', 'Malkiat', 'Mallikarjun', 'Manan', 'Manav', 'Mangal', 'Manideep', 'Manikanta',
+    'Maninder', 'Manish', 'Manmohan', 'Manohar', 'Manoj', 'Mansoor', 'Manu', 'Manuel', 'Mark', 'Martin', 'Maruthi',
+    'Mathew', 'Matthew', 'Mayank', 'Mehboob', 'Mehul', 'Michael', 'Milind', 'Mithilesh', 'Mithun', 'Mohammad',
+    'Mohammed', 'Mohan', 'Mohanrao', 'Mohit', 'Mohsin', 'Moin', 'Monu', 'Moses', 'Mouli', 'Mubarak', 'Mudassir',
+    'Mukesh', 'Mukhtar', 'Mukul', 'Munish', 'Munna', 'Murali', 'Muralikrishna', 'Murari', 'Murtaza', 'Murthy',
+    'Mushtaq', 'Mustafa', 'Nadeem', 'Naeem', 'Naga', 'Nagaraj', 'Nagaraju', 'Nagendra', 'Nagesh', 'Nageswararao',
+    'Nanda', 'Nandakishore', 'Nandan', 'Narasimha', 'Narasimharao', 'Narayana', 'Narendra', 'Naresh', 'Naseem',
+    'Naseer', 'Nasir', 'Naveen', 'Navin', 'Navneet', 'Nawab', 'Nazar', 'Neeraj', 'Nelson', 'Nicholas', 'Nihal',
+    'Nijo', 'Nikhil', 'Nilesh', 'Niranjan', 'Nirmal', 'Nishant', 'Nishanth', 'Nithin', 'Nitin', 'Nizam', 'Noel',
+    'Om', 'Omkar', 'Omprakash', 'Oscar', 'Osman', 'Padmanabhan', 'Pankaj', 'Paras', 'Paresh', 'Pargat', 'Parmod',
+    'Parth', 'Parvez', 'Patrick', 'Paul', 'Pavan', 'Pavankumar', 'Pawan', 'Peter', 'Phani', 'Phanindra', 'Philip',
+    'Piyush', 'Prabhakar', 'Prabhat', 'Prabhath', 'Prabhu', 'Pradeep', 'Pradyumna', 'Prafulla', 'Prahlad',
+    'Prajwal', 'Prakash', 'Pramod', 'Pranav', 'Pranay', 'Prasad', 'Prashant', 'Prashanth', 'Pratap', 'Prateek',
+    'Praveen', 'Pravin', 'Prem', 'Premkumar', 'Prince', 'Pritam', 'Prithvi', 'Puneet', 'Puneeth', 'Purushotham',
+    'Pushpendra', 'Qasim', 'Rafi', 'Rafiq', 'Raghav', 'Raghava', 'Raghavendra', 'Raghu', 'Raghuram', 'Raghvendra',
+    'Rahim', 'Rahman', 'Rahul', 'Raj', 'Raja', 'Rajan', 'Rajasekhar', 'Rajat', 'Rajdeep', 'Rajeev', 'Rajender',
+    'Rajendra', 'Rajesh', 'Rajeshwar', 'Rajinder', 'Rajiv', 'Rajkumar', 'Rajneesh', 'Rajnish', 'Raju', 'Rakesh',
+    'Ram', 'Ramachandra', 'Ramakrishna', 'Raman', 'Ramana', 'Ramanjaneyulu', 'Ramesh', 'Rameshwar', 'Ramkishan',
+    'Ramkumar', 'Ramlal', 'Ramniwas', 'Rampal', 'Ramprakash', 'Ramu', 'Ramzan', 'Ranbir', 'Randeep', 'Randhir',
+    'Ranga', 'Rangarao', 'Ranjeet', 'Ranjit', 'Ranjith', 'Ranveer', 'Ranvijay', 'Rasheed', 'Rashid', 'Ratan',
+    'Rathan', 'Ratnakar', 'Ratnesh', 'Ravi', 'Ravichandra', 'Ravikumar', 'Ravinder', 'Ravindra', 'Ravish',
+    'Raviteja', 'Raymond', 'Raza', 'Rehan', 'Richard', 'Rijo', 'Rinku', 'Rishabh', 'Rishi', 'Ritesh', 'Rithvik',
+    'Rizwan', 'Robert', 'Robin', 'Rohan', 'Rohit', 'Roopesh', 'Roshan', 'Roy', 'Rudra', 'Rupesh', 'Rustam', 'Saad',
+    'Sabir', 'Sachin', 'Saddam', 'Sadiq', 'Sagar', 'Sahil', 'Saicharan', 'Saif', 'Saikiran', 'Saikumar', 'Sainath',
+    'Saiprasad', 'Saiteja', 'Sajid', 'Sajjad', 'Sajjan', 'Saju', 'Saketh', 'Saleem', 'Salim', 'Salman', 'Sameer',
+    'Samir', 'Samrat', 'Samson', 'Samuel', 'Sandeep', 'Sanjay', 'Sanjeev', 'Sankalp', 'Sankar', 'Sankara',
+    'Santhosh', 'Santosh', 'Sarabjit', 'Sarath', 'Saravanan', 'Sarfaraz', 'Sarvesh', 'Sasidhar', 'Satbir', 'Satish',
+    'Satnam', 'Satpal', 'Sattar', 'Satyam', 'Satyanarayana', 'Satyaprasad', 'Satyendra', 'Saurabh', 'Sebastian',
+    'Sekhar', 'Seshadri', 'Seshu', 'Shabir', 'Shadab', 'Shafi', 'Shahbaz', 'Shaheed', 'Shahid', 'Shahrukh',
+    'Shailendra', 'Shailesh', 'Shaju', 'Shakeel', 'Shakir', 'Shambhu', 'Shameem', 'Shamim', 'Shamsher', 'Shankar',
+    'Shanmukh', 'Shantanu', 'Sharad', 'Sharath', 'Sharik', 'Shashank', 'Shashikant', 'Shekhar', 'Sher', 'Shibu',
+    'Shirish', 'Shishpal', 'Shiv', 'Shiva', 'Shivaji', 'Shivakumar', 'Shivam', 'Shivanand', 'Shivkumar', 'Shoaib',
+    'Shravan', 'Shreyas', 'Shrikant', 'Shubham', 'Shyam', 'Siddharth', 'Siddhartha', 'Sijo', 'Sikandar', 'Simon',
+    'Sirish', 'Siva', 'Sivakumar', 'Sivaprasad', 'Sivaram', 'Sivareddy', 'Sohail', 'Sohan', 'Solomon', 'Somasekhar',
+    'Someswar', 'Somnath', 'Sonu', 'Sourabh', 'Sourav', 'Sravan', 'Sreedhar', 'Sreekanth', 'Sreenivas',
+    'Sreenivasulu', 'Sreeram', 'Sridhar', 'Srihari', 'Srikanth', 'Srinath', 'Srinivas', 'Srinivasarao', 'Sriram',
+    'Stanley', 'Stephen', 'Subbarao', 'Subhash', 'Subin', 'Subodh', 'Subrahmanyam', 'Subramanyam', 'Sudesh',
+    'Sudhakar', 'Sudheer', 'Sudhir', 'Suhail', 'Suhas', 'Sukhbir', 'Sukhdev', 'Sukhjit', 'Suleman', 'Sultan',
+    'Sumanth', 'Sumit', 'Sundar', 'Sunder', 'Sunil', 'Suraj', 'Surender', 'Surendra', 'Suresh', 'Surinder', 'Surya',
+    'Suryanarayana', 'Suryaprakash', 'Sushanth', 'Sushil', 'Swamy', 'Swaran', 'Syed', 'Tahir', 'Tajinder', 'Talib',
+    'Tanmay', 'Tanveer', 'Tapan', 'Tapas', 'Tariq', 'Tarun', 'Taufik', 'Taufiq', 'Tej', 'Tejas', 'Tejinder',
+    'Tejpal', 'Thakur', 'Thirupathi', 'Thomas', 'Tilak', 'Tinku', 'Tirumala', 'Tirupati', 'Tony', 'Trilok',
+    'Trinath', 'Tushar', 'Uday', 'Udaykumar', 'Udit', 'Umamahesh', 'Umar', 'Umesh', 'Upendra', 'Usman', 'Uttam',
+    'Vaibhav', 'Vamshi', 'Vamsi', 'Vamsikrishna', 'Varghese', 'Varun', 'Vasant', 'Vasanth', 'Vasu', 'Vasudev',
+    'Ved', 'Vedprakash', 'Veer', 'Veera', 'Veerabhadra', 'Veeraraju', 'Veerendra', 'Venkat', 'Venkata',
+    'Venkatachalam', 'Venkataramana', 'Venkatarao', 'Venkatesh', 'Venkateswarlu', 'Venu', 'Venugopal', 'Victor',
+    'Vidyasagar', 'Vignesh', 'Vihaan', 'Vijay', 'Vijayakumar', 'Vikas', 'Vikram', 'Vikramjit', 'Vikrant', 'Vimal',
+    'Vinay', 'Vinayak', 'Vincent', 'Vineet', 'Vineeth', 'Vinith', 'Vinod', 'Vipin', 'Vipul', 'Virender', 'Virendra',
+    'Vishal', 'Vishnu', 'Vishwajeet', 'Vishwanath', 'Vivek', 'Waseem', 'Wasim', 'William', 'Wilson', 'Xavier',
+    'Yash', 'Yashpal', 'Yashwant', 'Yashwanth', 'Yogendra', 'Yogesh', 'Yugandhar', 'Yunus', 'Yusuf', 'Zafar',
+    'Zaheer', 'Zahid', 'Zaid', 'Zakir', 'Zeeshan', 'Zubair',
 ]
 
-# North, Central, West and East Indian, including Muslim and Punjabi names
-NORTH_INDIAN_NAMES: List[str] = [
-    # Male
-    'Aadesh', 'Aadil', 'Aakash', 'Aamir', 'Aaryan', 'Aashish', 'Abdul', 'Abdullah', 'Abhay', 'Adil', 'Aftab', 'Ahmed', 'Ajit', 'Akash', 'Akbar', 'Akhilesh', 'Akram', 'Alam', 'Ali', 'Alok', 'Altaf', 'Aman', 'Amandeep', 'Amarjeet', 'Ameer', 'Amitabh', 'Amjad', 'Amrit', 'Amritpal', 'Anirban', 'Ankur', 'Anmol', 'Ansar', 'Ansh', 'Anshul', 'Anshuman', 'Anup', 'Anupam', 'Anwar', 'Arbaz', 'Arif', 'Armaan', 'Arpit', 'Arshad', 'Aryan', 'Asad', 'Ashfaq', 'Ashraf', 'Ashutosh', 'Asif', 'Aslam', 'Atharva', 'Atif', 'Atul', 'Avtar', 'Ayaz', 'Ayush', 'Ayushman', 'Azad', 'Azhar', 'Azim', 'Bablu', 'Badal', 'Bahadur', 'Balbir', 'Baldev', 'Baljit', 'Balram', 'Balwant', 'Banwari', 'Basant', 'Bashir', 'Bhagat', 'Bhagwan', 'Bharat', 'Bhavesh', 'Bhola', 'Bhupendra', 'Bhupesh', 'Bijay', 'Bikash', 'Bikram', 'Bilal', 'Bimal', 'Binod', 'Bipin', 'Birendra', 'Brijesh', 'Chander', 'Chandrakant', 'Chandraprakash', 'Charanjit', 'Chirag', 'Dalbir', 'Dalip', 'Daljit', 'Danish', 'Daya', 'Dayanand', 'Debashish', 'Deepanshu', 'Devesh', 'Dhananjay', 'Dharmendra', 'Dhruv', 'Digvijay', 'Dilawar', 'Dildar', 'Divyanshu', 'Diwakar', 'Durgesh', 'Ehsan', 'Ekansh', 'Faiz', 'Faizan', 'Farhan', 'Farooq', 'Feroz', 'Firoz', 'Gagan', 'Gagandeep', 'Gaurav', 'Ghanshyam', 'Gobind', 'Gourav', 'Gulshan', 'Gulzar', 'Gunjan', 'Gurbachan', 'Gurcharan', 'Gurdeep', 'Gurjant', 'Gurmeet', 'Gurnam', 'Gurpreet', 'Gursevak', 'Gurwinder', 'Habib', 'Haider', 'Hameed', 'Hamid', 'Hanif', 'Hansraj', 'Hanuman', 'Hardik', 'Harendra', 'Haresh', 'Hari', 'Harjeet', 'Harjinder', 'Harkirat', 'Harminder', 'Harpal', 'Harpreet', 'Harsh', 'Harshit', 'Harvinder', 'Hasan', 'Hashim', 'Hemant', 'Hitesh', 'Hussain', 'Ibrahim', 'Idris', 'Ikram', 'Iliyas', 'Imran', 'Inder', 'Inderjeet', 'Inderpal', 'Indrajeet', 'Iqbal', 'Irfan', 'Irshad', 'Ishaan', 'Ishwar', 'Ismail', 'Jafar', 'Jagdeep', 'Jagdish', 'Jagjit', 'Jagmohan', 'Jaipal', 'Jaiprakash', 'Jaspal', 'Jaspreet', 'Jaswant', 'Jaswinder', 'Javed', 'Jawahar', 'Jayant', 'Jayesh', 'Jeet', 'Jeetendra', 'Joginder', 'Junaid', 'Kabir', 'Kaleem', 'Kalpesh', 'Kamlesh', 'Kamran', 'Kanhaiya', 'Kapil', 'Karam', 'Karamjit', 'Karan', 'Karim', 'Kartik', 'Kartikeya', 'Kashif', 'Kaushal', 'Khalid', 'Khushwant', 'Kishan', 'Kuldeep', 'Kulwant', 'Kulwinder', 'Kunal', 'Kundan', 'Lakshay', 'Lalit', 'Laxman', 'Lucky', 'Madan', 'Mahavir', 'Mahipal', 'Majid', 'Malkeet', 'Malkiat', 'Manan', 'Manav', 'Mandeep', 'Mangal', 'Maninder', 'Manjeet', 'Manjit', 'Manmohan', 'Mansoor', 'Manu', 'Mayank', 'Mehboob', 'Mehul', 'Milind', 'Mithilesh', 'Mithun', 'Mohammad', 'Mohammed', 'Mohit', 'Mohsin', 'Moin', 'Monu', 'Mubarak', 'Mudassir', 'Mukhtar', 'Mukul', 'Munish', 'Munna', 'Murari', 'Murtaza', 'Mushtaq', 'Mustafa', 'Nadeem', 'Naeem', 'Naseem', 'Naseer', 'Nasir', 'Navdeep', 'Navin', 'Navjot', 'Nawab', 'Nazar', 'Neeraj', 'Nirmal', 'Nishant', 'Nitin', 'Nizam', 'Noor', 'Om', 'Omprakash', 'Osman', 'Pankaj', 'Paramjeet', 'Paramjit', 'Paras', 'Paresh', 'Pargat', 'Parmod', 'Parth', 'Parvez', 'Parwinder', 'Pawan', 'Piyush', 'Prabhat', 'Prabhjot', 'Prafulla', 'Prashant', 'Prateek', 'Pravin', 'Prince', 'Pritam', 'Puneet', 'Pushpendra', 'Qasim', 'Rafi', 'Rafiq', 'Raghvendra', 'Rahim', 'Rahman', 'Rajan', 'Rajat', 'Rajender', 'Rajinder', 'Rajkumar', 'Rajneesh', 'Rajnish', 'Raman', 'Ramandeep', 'Rameshwar', 'Ramkishan', 'Ramlal', 'Ramniwas', 'Rampal', 'Ramprakash', 'Ramzan', 'Ranbir', 'Randeep', 'Randhir', 'Ranjeet', 'Ranjit', 'Ranveer', 'Ranvijay', 'Rasheed', 'Rashid', 'Ratan', 'Ratnesh', 'Ravinder', 'Ravish', 'Raza', 'Rehan', 'Rinku', 'Rishabh', 'Ritesh', 'Rizwan', 'Robin', 'Rupesh', 'Rustam', 'Saad', 'Sabir', 'Sachin', 'Saddam', 'Sadiq', 'Saif', 'Sajid', 'Sajjad', 'Saleem', 'Salim', 'Salman', 'Sameer', 'Samir', 'Santosh', 'Sarabjit', 'Sarfaraz', 'Sarvesh', 'Satbir', 'Satnam', 'Satpal', 'Sattar', 'Satyam', 'Satyendra', 'Shabir', 'Shadab', 'Shafi', 'Shahbaz', 'Shaheed', 'Shahid', 'Shahrukh', 'Shailendra', 'Shailesh', 'Shakeel', 'Shakir', 'Shakti', 'Shambhu', 'Shameem', 'Shamim', 'Shamsher', 'Shantanu', 'Sharad', 'Sharik', 'Shashikant', 'Shekhar', 'Sher', 'Shishpal', 'Shiv', 'Shivam', 'Shivkumar', 'Shoaib', 'Shrikant', 'Shubham', 'Sikandar', 'Simranjit', 'Sohail', 'Somnath', 'Sonu', 'Sourabh', 'Sourav', 'Subodh', 'Sudesh', 'Sudhir', 'Suhail', 'Sukhbir', 'Sukhdev', 'Sukhjit', 'Sukhwinder', 'Suleman', 'Sultan', 'Sunder', 'Sunny', 'Surender', 'Surinder', 'Surjit', 'Sushil', 'Swaran', 'Syed', 'Tahir', 'Tajinder', 'Talib', 'Tanmay', 'Tanveer', 'Tapan', 'Tapas', 'Tariq', 'Taufik', 'Taufiq', 'Tej', 'Tejinder', 'Tejpal', 'Thakur', 'Tinku', 'Trilok', 'Tushar', 'Udit', 'Umar', 'Usman', 'Uttam', 'Vaibhav', 'Ved', 'Vedprakash', 'Veer', 'Veerendra', 'Vikramjit', 'Vikrant', 'Vimal', 'Vineet', 'Vipin', 'Vipul', 'Virender', 'Virendra', 'Vishwajeet', 'Waseem', 'Wasim', 'Yashpal', 'Yashwant', 'Yogendra', 'Yunus', 'Yusuf', 'Zafar', 'Zaheer', 'Zahid', 'Zaid', 'Zakir', 'Zeeshan', 'Zubair',
-    # Female
-    'Aachal', 'Aafreen', 'Aakanksha', 'Aaliya', 'Aarzoo', 'Aasha', 'Aashi', 'Aashna', 'Aastha', 'Abha', 'Afreen', 'Afsana', 'Aisha', 'Akanksha', 'Akriti', 'Alisha', 'Alka', 'Amina', 'Amrita', 'Anamika', 'Anchal', 'Anita', 'Anju', 'Ankita', 'Anshika', 'Anshu', 'Antara', 'Anubha', 'Aradhana', 'Arifa', 'Arpita', 'Arti', 'Ashima', 'Asma', 'Avni', 'Ayesha', 'Babita', 'Baljeet', 'Balwinder', 'Bandana', 'Barkha', 'Basanti', 'Beena', 'Benazir', 'Bharti', 'Bhawna', 'Bhumika', 'Bimla', 'Binita', 'Bushra', 'Chanchal', 'Chanda', 'Chandni', 'Charu', 'Chetna', 'Chhaya', 'Damini', 'Darshana', 'Deepali', 'Deepti', 'Dhanwanti', 'Diksha', 'Dimple', 'Disha', 'Dolly', 'Ekta', 'Farah', 'Farhana', 'Farida', 'Fatima', 'Fauzia', 'Firdaus', 'Gargi', 'Garima', 'Gauri', 'Gayatri', 'Geeta', 'Geetanjali', 'Ghazala', 'Gulnaz', 'Habiba', 'Hajra', 'Halima', 'Hameeda', 'Harleen', 'Harman', 'Harshita', 'Heena', 'Hemlata', 'Hina', 'Huma', 'Iram', 'Isha', 'Ishita', 'Ishrat', 'Jabeen', 'Jahanara', 'Janki', 'Jasleen', 'Jasmeen', 'Jayanti', 'Juhi', 'Jyoti', 'Kajal', 'Kajol', 'Kalpana', 'Kamaljit', 'Kamini', 'Kamla', 'Kanchan', 'Kanika', 'Kanta', 'Kareena', 'Karishma', 'Kaur', 'Kaushalya', 'Kavita', 'Khushboo', 'Khushi', 'Kirti', 'Koyal', 'Kriti', 'Kritika', 'Kumkum', 'Kusum', 'Lajwanti', 'Lalita', 'Lata', 'Latika', 'Laxmi', 'Leena', 'Lovely', 'Mahima', 'Maimoona', 'Mala', 'Malini', 'Mamta', 'Manasi', 'Mandira', 'Manju', 'Manorama', 'Manpreet', 'Mansi', 'Mariam', 'Maryam', 'Maya', 'Meenu', 'Meera', 'Megha', 'Mehak', 'Mehrunnisa', 'Mohini', 'Mona', 'Monica', 'Monika', 'Mridula', 'Mumtaz', 'Munni', 'Muskan', 'Nadia', 'Nafeesa', 'Nagma', 'Naina', 'Namita', 'Namrata', 'Nargis', 'Nasreen', 'Nazia', 'Nazma', 'Neelam', 'Neelu', 'Neena', 'Neeru', 'Neeta', 'Neetu', 'Nidhi', 'Nikita', 'Nilam', 'Nilofer', 'Nimmi', 'Nimrat', 'Nishat', 'Nishtha', 'Niti', 'Nitya', 'Nivedita', 'Noorjahan', 'Nusrat', 'Parul', 'Parveen', 'Payal', 'Pinky', 'Prabha', 'Prachi', 'Pragati', 'Pragya', 'Pratibha', 'Pratima', 'Preeti', 'Prerna', 'Puja', 'Punam', 'Purnima', 'Rabia', 'Rachna', 'Rajani', 'Rajashree', 'Rajdeep', 'Rajeshwari', 'Rajni', 'Rajrani', 'Rajwinder', 'Rakhi', 'Rameshwari', 'Raminder', 'Ranjana', 'Rashida', 'Raveena', 'Razia', 'Reema', 'Reena', 'Reeta', 'Rehana', 'Renu', 'Rhea', 'Richa', 'Riddhi', 'Rihana', 'Rima', 'Rimjhim', 'Rina', 'Rinki', 'Rishika', 'Rita', 'Ritu', 'Riya', 'Rizwana', 'Roma', 'Roshni', 'Rubina', 'Ruby', 'Ruchi', 'Ruchika', 'Rukhsana', 'Rukhsar', 'Ruma', 'Rupa', 'Rupali', 'Rupinder', 'Saba', 'Sabina', 'Sabnam', 'Sadia', 'Saeeda', 'Sagarika', 'Saida', 'Saima', 'Saira', 'Sajida', 'Sakina', 'Salma', 'Samina', 'Samreen', 'Sana', 'Sanchita', 'Sangeeta', 'Sanjeeda', 'Sapna', 'Sarika', 'Sarita', 'Sarla', 'Saroj', 'Saroja', 'Satinder', 'Satwinder', 'Savita', 'Savitri', 'Seema', 'Shabana', 'Shabnam', 'Shagufta', 'Shaheen', 'Shahnaz', 'Shaila', 'Shakeela', 'Shama', 'Shanti', 'Sharda', 'Sheela', 'Shefali', 'Shehnaz', 'Shikha', 'Shivangi', 'Shrishti', 'Shruti', 'Shubhangi', 'Shweta', 'Simran', 'Simranjeet', 'Smita', 'Snehlata', 'Sofia', 'Sonal', 'Sonali', 'Sonam', 'Sonia', 'Soniya', 'Soumya', 'Srishti', 'Subhadra', 'Sucheta', 'Suhana', 'Sujata', 'Sukhdeep', 'Sultana', 'Sumitra', 'Sunaina', 'Suneeta', 'Sunita', 'Suraiya', 'Sushila', 'Swati', 'Sweta', 'Tabassum', 'Tahira', 'Tamanna', 'Tanisha', 'Tanu', 'Tara', 'Tarannum', 'Taruna', 'Tasleem', 'Tasneem', 'Trapti', 'Tripti', 'Trisha', 'Tulsi', 'Urvashi', 'Uzma', 'Vaishali', 'Vibha', 'Vidhi', 'Vimla', 'Vinita', 'Vishakha', 'Yashika', 'Yogita', 'Zahida', 'Zainab', 'Zarina', 'Zeba', 'Zeenat', 'Zoya', 'Zubeida',
+# Female first names, plus words that mark a woman in a full name (Devi, Kumari, Kaur, Begum)
+FEMALE_NAMES: List[str] = [
+    'Aachal', 'Aadhya', 'Aafreen', 'Aakanksha', 'Aaliya', 'Aaradhya', 'Aarti', 'Aarzoo', 'Aasha', 'Aashi', 'Aashna',
+    'Aastha', 'Abha', 'Abhinaya', 'Abhirami', 'Aditi', 'Afreen', 'Afsana', 'Agnes', 'Aisha', 'Aishwarya',
+    'Akanksha', 'Akhila', 'Akriti', 'Akshara', 'Akshaya', 'Aleena', 'Alekhya', 'Alice', 'Alisha', 'Alka', 'Amala',
+    'Ambika', 'Amina', 'Amrita', 'Amrutha', 'Anagha', 'Anamika', 'Ananya', 'Anasuya', 'Anchal', 'Angela', 'Anita',
+    'Anitha', 'Anjali', 'Anjana', 'Anju', 'Ankita', 'Ankitha', 'Ann', 'Anna', 'Annamma', 'Annapurna', 'Annie',
+    'Anshika', 'Antara', 'Anu', 'Anubha', 'Anuhya', 'Anupama', 'Anuradha', 'Anusha', 'Anushka', 'Aparna', 'Apoorva',
+    'Aradhana', 'Archana', 'Arifa', 'Arpita', 'Arti', 'Aruna', 'Arundhati', 'Asha', 'Ashima', 'Ashwini', 'Asma',
+    'Avanthi', 'Avni', 'Ayesha', 'Babita', 'Bandana', 'Barkha', 'Basanti', 'Beena', 'Begum', 'Benazir',
+    'Bhanupriya', 'Bharathi', 'Bhargavi', 'Bharti', 'Bhavana', 'Bhavani', 'Bhavya', 'Bhawna', 'Bhumika', 'Bibi',
+    'Bimla', 'Bincy', 'Bindu', 'Binita', 'Brinda', 'Bushra', 'Catherine', 'Celine', 'Chaitra', 'Chanchal', 'Chanda',
+    'Chandana', 'Chandini', 'Chandni', 'Chandrika', 'Charitha', 'Charu', 'Charulatha', 'Chaya', 'Chetna', 'Chhaya',
+    'Chitra', 'Christina', 'Daisy', 'Daksha', 'Damini', 'Darshana', 'Deepa', 'Deepali', 'Deepika', 'Deepthi',
+    'Deepti', 'Devi', 'Devika', 'Dhanalakshmi', 'Dhanwanti', 'Dhanya', 'Dharani', 'Diksha', 'Dimple', 'Disha',
+    'Divya', 'Dolly', 'Ekta', 'Elizabeth', 'Eshwari', 'Esther', 'Farah', 'Farhana', 'Farida', 'Fatima', 'Fauzia',
+    'Firdaus', 'Flora', 'Florence', 'Ganga', 'Gargi', 'Garima', 'Gauri', 'Gayathri', 'Gayatri', 'Geeta',
+    'Geetanjali', 'Geetha', 'Geethanjali', 'Ghazala', 'Girija', 'Gloria', 'Gowri', 'Gowthami', 'Grace', 'Gulnaz',
+    'Habiba', 'Hajra', 'Halima', 'Hameeda', 'Harika', 'Harini', 'Haritha', 'Harleen', 'Harshita', 'Harshitha',
+    'Heena', 'Helen', 'Hema', 'Hemalatha', 'Hemlata', 'Himabindu', 'Hina', 'Huma', 'Indira', 'Indu', 'Indumathi',
+    'Iram', 'Irene', 'Isha', 'Ishita', 'Ishrat', 'Jabeen', 'Jacqueline', 'Jahanara', 'Jahnavi', 'Janki', 'Jasleen',
+    'Jasmeen', 'Jasmine', 'Jaya', 'Jayalakshmi', 'Jayanthi', 'Jayanti', 'Jayasree', 'Jennifer', 'Jessy', 'Jhansi',
+    'Jincy', 'Jisha', 'Jomol', 'Josephine', 'Joshna', 'Juhi', 'Julie', 'Jyothi', 'Jyothsna', 'Jyoti', 'Kajal',
+    'Kajol', 'Kalpana', 'Kalyani', 'Kamakshi', 'Kamala', 'Kameswari', 'Kamini', 'Kamla', 'Kanaka', 'Kanchan',
+    'Kanchana', 'Kanika', 'Kanta', 'Kanya', 'Kareena', 'Karishma', 'Karthika', 'Kasturi', 'Kaur', 'Kaushalya',
+    'Kaveri', 'Kavita', 'Kavitha', 'Kavya', 'Keerthana', 'Keerthi', 'Khatoon', 'Khushboo', 'Khushi', 'Kirti',
+    'Kokila', 'Komali', 'Kousalya', 'Koyal', 'Krishnaveni', 'Kriti', 'Kritika', 'Krupa', 'Kumari', 'Kumkum',
+    'Kusum', 'Kusuma', 'Lajwanti', 'Lakshmi', 'Lakshmiprasanna', 'Lalita', 'Lalitha', 'Lasya', 'Lata', 'Latha',
+    'Latika', 'Lavanya', 'Laxmi', 'Leela', 'Leelavathi', 'Leena', 'Lekha', 'Likitha', 'Lilly', 'Lissy', 'Lohitha',
+    'Lovely', 'Lucy', 'Madhavi', 'Madhulika', 'Madhumathi', 'Madhuri', 'Maha', 'Mahalakshmi', 'Maheswari', 'Mahima',
+    'Maimoona', 'Mala', 'Malathi', 'Malavika', 'Malini', 'Mallika', 'Mamatha', 'Mamta', 'Manasa', 'Manasi',
+    'Mandakini', 'Mandira', 'Mangamma', 'Manisha', 'Manju', 'Manjula', 'Manogna', 'Manorama', 'Mansi', 'Margaret',
+    'Maria', 'Mariam', 'Mary', 'Maryam', 'Maya', 'Meena', 'Meenakshi', 'Meenu', 'Meera', 'Megha', 'Meghana',
+    'Mehak', 'Mehrunnisa', 'Menaka', 'Mercy', 'Merin', 'Mohini', 'Molly', 'Mona', 'Monica', 'Monika', 'Mounika',
+    'Mridula', 'Mrudula', 'Mumtaz', 'Munni', 'Muskan', 'Nadia', 'Nafeesa', 'Nagalakshmi', 'Nagamani', 'Nagma',
+    'Naina', 'Nalini', 'Namita', 'Namrata', 'Namratha', 'Nandini', 'Nargis', 'Nasreen', 'Navya', 'Nayana', 'Nazia',
+    'Nazma', 'Neelam', 'Neelima', 'Neelu', 'Neena', 'Neeraja', 'Neeru', 'Neeta', 'Neetu', 'Neha', 'Nidhi',
+    'Niharika', 'Nikhila', 'Nikita', 'Nikitha', 'Nilam', 'Nilofer', 'Nimmi', 'Nimrat', 'Nirmala', 'Nisha', 'Nishat',
+    'Nishitha', 'Nishtha', 'Nithya', 'Niti', 'Nitya', 'Nivedita', 'Niveditha', 'Noorjahan', 'Nusrat', 'Padma',
+    'Padmaja', 'Padmavathi', 'Pallavi', 'Parul', 'Parvathi', 'Parveen', 'Pavani', 'Pavithra', 'Payal', 'Philomena',
+    'Pinky', 'Pooja', 'Poojitha', 'Poonam', 'Poornima', 'Prabha', 'Prabhavathi', 'Prachi', 'Pragathi', 'Pragati',
+    'Pragya', 'Prameela', 'Pramila', 'Pranathi', 'Pranavi', 'Pranitha', 'Prashanthi', 'Prathima', 'Prathyusha',
+    'Pratibha', 'Pratima', 'Pravalika', 'Praveena', 'Preethi', 'Preeti', 'Prema', 'Prerna', 'Priscilla', 'Priya',
+    'Priyanka', 'Puja', 'Punam', 'Purnima', 'Pushpa', 'Pushpalatha', 'Rabia', 'Rachel', 'Rachna', 'Radha',
+    'Radhika', 'Ragini', 'Rajani', 'Rajashree', 'Rajeshwari', 'Rajeswari', 'Rajitha', 'Rajni', 'Rajrani', 'Rakhi',
+    'Ramadevi', 'Ramani', 'Rameshwari', 'Ramya', 'Rani', 'Ranjana', 'Ranjani', 'Ranjitha', 'Rashida', 'Rashmi',
+    'Rathna', 'Ravali', 'Ravalika', 'Raveena', 'Razia', 'Rebecca', 'Reema', 'Reena', 'Reeta', 'Rehana', 'Rekha',
+    'Renu', 'Renuka', 'Reshma', 'Revathi', 'Rhea', 'Richa', 'Riddhi', 'Rihana', 'Rima', 'Rimjhim', 'Rina', 'Rinki',
+    'Rishika', 'Rishitha', 'Rita', 'Ritu', 'Riya', 'Rizwana', 'Rohini', 'Roja', 'Roma', 'Roopa', 'Rosamma', 'Rose',
+    'Rosemary', 'Roshini', 'Roshni', 'Rosy', 'Rubina', 'Ruby', 'Ruchi', 'Ruchika', 'Rukhsana', 'Rukhsar', 'Rukmini',
+    'Ruma', 'Rupa', 'Rupali', 'Ruth', 'Saba', 'Sabina', 'Sabnam', 'Sadhana', 'Sadia', 'Saeeda', 'Sagarika',
+    'Sahasra', 'Sahithi', 'Saida', 'Sailaja', 'Saima', 'Saira', 'Saisree', 'Sajida', 'Sakina', 'Sakshi', 'Salma',
+    'Samina', 'Samreen', 'Sana', 'Sanchita', 'Sandhya', 'Sangeeta', 'Sangeetha', 'Sanjana', 'Sanjeeda', 'Santhi',
+    'Santhoshi', 'Sapna', 'Sarada', 'Sarah', 'Sarala', 'Saraswathi', 'Sarika', 'Sarita', 'Saritha', 'Sarla',
+    'Saroj', 'Saroja', 'Sarojini', 'Sathvika', 'Satyavathi', 'Saumya', 'Savita', 'Savitha', 'Savitri', 'Seema',
+    'Seetha', 'Shabana', 'Shabnam', 'Shagufta', 'Shaheen', 'Shahnaz', 'Shaila', 'Shailaja', 'Shakeela',
+    'Shakuntala', 'Shalini', 'Shama', 'Shamala', 'Shanthi', 'Shanti', 'Sharada', 'Sharanya', 'Sharda', 'Sharmila',
+    'Sheeba', 'Sheela', 'Sheetal', 'Shefali', 'Shehnaz', 'Sherin', 'Shikha', 'Shilpa', 'Shirisha', 'Shivangi',
+    'Shivani', 'Shobha', 'Shraddha', 'Shravani', 'Shravya', 'Shreya', 'Shrishti', 'Shruthi', 'Shruti', 'Shubhangi',
+    'Shweta', 'Shwetha', 'Siddhi', 'Siji', 'Simran', 'Sincy', 'Sindhu', 'Sindhuja', 'Sireesha', 'Sirisha', 'Sita',
+    'Sivani', 'Smita', 'Smitha', 'Sneha', 'Snehalatha', 'Snehlata', 'Sofia', 'Sonal', 'Sonali', 'Sonam', 'Sonia',
+    'Soniya', 'Sophia', 'Soumya', 'Sowjanya', 'Sowmya', 'Spandana', 'Sravani', 'Sravanthi', 'Sreedevi', 'Sreeja',
+    'Sreelatha', 'Sreelekha', 'Sreenidhi', 'Sreevani', 'Sridevi', 'Srilakshmi', 'Srilatha', 'Srishti', 'Srivalli',
+    'Srivani', 'Srividya', 'Stella', 'Subbalakshmi', 'Subhadra', 'Subhashini', 'Sucheta', 'Suchitra', 'Sudha',
+    'Sudharani', 'Suguna', 'Suhana', 'Suhasini', 'Sujata', 'Sujatha', 'Sukanya', 'Sulochana', 'Sultana',
+    'Sumalatha', 'Sumathi', 'Sumedha', 'Sumitra', 'Sunaina', 'Sunanda', 'Suneeta', 'Sunita', 'Sunitha', 'Supriya',
+    'Surabhi', 'Suraiya', 'Surekha', 'Susan', 'Susheela', 'Sushila', 'Sushma', 'Sushmitha', 'Swapna', 'Swarna',
+    'Swarnalatha', 'Swathi', 'Swati', 'Sweta', 'Swetha', 'Tabassum', 'Tahira', 'Tamanna', 'Tanisha', 'Tanmayi',
+    'Tanu', 'Tanuja', 'Tanvi', 'Tara', 'Tarannum', 'Taruna', 'Tasleem', 'Tasneem', 'Tejaswi', 'Tejaswini', 'Teresa',
+    'Thulasi', 'Trapti', 'Treesa', 'Tripti', 'Trisha', 'Triveni', 'Tulasi', 'Tulsi', 'Udaya', 'Uma', 'Umadevi',
+    'Urmila', 'Urvashi', 'Usha', 'Usharani', 'Uzma', 'Vaidehi', 'Vaishali', 'Vaishnavi', 'Vandana', 'Vani',
+    'Vanitha', 'Varalakshmi', 'Varsha', 'Varshini', 'Vasantha', 'Vasavi', 'Vasundhara', 'Vedavathi', 'Veena',
+    'Vennela', 'Veronica', 'Vibha', 'Victoria', 'Vidhi', 'Vidya', 'Vijaya', 'Vijayalakshmi', 'Vimala', 'Vimla',
+    'Vinaya', 'Vineela', 'Vinita', 'Vinitha', 'Vinoda', 'Vishakha', 'Vishali', 'Vishnupriya', 'Yamini', 'Yamuna',
+    'Yashika', 'Yashoda', 'Yogita', 'Zahida', 'Zainab', 'Zarina', 'Zeba', 'Zeenat', 'Zoya', 'Zubeida',
 ]
 
-# Christian and Anglo-Indian names common in India (Kerala, Goa, Northeast and elsewhere)
-CHRISTIAN_NAMES: List[str] = [
-    # Male
-    'Aaron', 'Abel', 'Abraham', 'Alan', 'Albert', 'Alex', 'Alexander', 'Alfred', 'Allen', 'Alvin', 'Andrew', 'Anthony', 'Antony', 'Arnold', 'Arthur', 'Augustine', 'Austin', 'Benjamin', 'Benny', 'Benson', 'Bernard', 'Biju', 'Binu', 'Bobby', 'Bosco', 'Brian', 'Charles', 'Christopher', 'Clement', 'Cyril', 'Daniel', 'David', 'Dennis', 'Derek', 'Dominic', 'Edward', 'Edwin', 'Elias', 'Emmanuel', 'Eric', 'Felix', 'Fernando', 'Francis', 'Gabriel', 'George', 'Gilbert', 'Godwin', 'Gregory', 'Henry', 'Isaac', 'Jacob', 'James', 'Jason', 'Jerome', 'Jijo', 'Jinto', 'Jithin', 'Jobin', 'Joel', 'John', 'Johnson', 'Jomon', 'Jonathan', 'Jose', 'Joseph', 'Joshua', 'Jude', 'Justin', 'Kevin', 'Lawrence', 'Leo', 'Lijo', 'Lionel', 'Louis', 'Lucas', 'Luke', 'Manuel', 'Mark', 'Martin', 'Mathew', 'Matthew', 'Michael', 'Moses', 'Nelson', 'Nicholas', 'Nijo', 'Noel', 'Oscar', 'Patrick', 'Paul', 'Peter', 'Philip', 'Raymond', 'Richard', 'Rijo', 'Robert', 'Roy', 'Saju', 'Samson', 'Samuel', 'Sebastian', 'Shaju', 'Shibu', 'Sijo', 'Simon', 'Solomon', 'Stanley', 'Stephen', 'Subin', 'Thomas', 'Tony', 'Varghese', 'Victor', 'Vincent', 'William', 'Wilson', 'Xavier',
-    # Female
-    'Agnes', 'Aleena', 'Alice', 'Angela', 'Ann', 'Anna', 'Annamma', 'Annie', 'Beena', 'Bincy', 'Catherine', 'Celine', 'Christina', 'Daisy', 'Elizabeth', 'Esther', 'Flora', 'Florence', 'Gloria', 'Grace', 'Helen', 'Irene', 'Jacqueline', 'Jasmine', 'Jennifer', 'Jessy', 'Jincy', 'Jisha', 'Jomol', 'Josephine', 'Julie', 'Lilly', 'Lissy', 'Lucy', 'Margaret', 'Maria', 'Mary', 'Mercy', 'Merin', 'Molly', 'Philomena', 'Priscilla', 'Rachel', 'Rebecca', 'Rosamma', 'Rose', 'Rosemary', 'Rosy', 'Ruth', 'Sarah', 'Sheeba', 'Sherin', 'Siji', 'Sincy', 'Sophia', 'Stella', 'Susan', 'Teresa', 'Treesa', 'Veronica', 'Victoria',
+# First names used for both men and women; the gender then comes from the relation, what the
+# caller said, or the caller's voice (see gender_inference.py)
+UNISEX_NAMES: List[str] = [
+    'Amandeep', 'Anshu', 'Bala', 'Baljeet', 'Balwinder', 'Bhanu', 'Chandra', 'Daljit', 'Durga', 'Gagandeep',
+    'Gunjan', 'Gurdeep', 'Gurmeet', 'Gurpreet', 'Gurwinder', 'Harjeet', 'Harjinder', 'Harman', 'Harminder',
+    'Harpreet', 'Harvinder', 'Inderjeet', 'Jaspreet', 'Jaswinder', 'Kamaljit', 'Kanak', 'Kiran', 'Komal',
+    'Kulwinder', 'Lucky', 'Madhu', 'Mandeep', 'Mani', 'Manjeet', 'Manjit', 'Manpreet', 'Navdeep', 'Navjot', 'Noor',
+    'Paramjeet', 'Paramjit', 'Parwinder', 'Prabhjot', 'Prasanna', 'Rajwinder', 'Rama', 'Ramandeep', 'Raminder',
+    'Rupinder', 'Sai', 'Satinder', 'Satwinder', 'Satya', 'Shakti', 'Shashi', 'Simranjeet', 'Simranjit', 'Sree',
+    'Sri', 'Sukhdeep', 'Sukhwinder', 'Suman', 'Sunny', 'Surjit', 'Teja', 'Vicky',
 ]
 
+# Surnames, the same for men and women; they never decide gender
 SURNAMES: List[str] = [
-    'Acharya', 'Agarwal', 'Ansari', 'Arora', 'Baig', 'Bajwa', 'Bakshi', 'Banerjee', 'Bansal', 'Bedi', 'Bhat', 'Bhatia', 'Bhatt', 'Bhattacharya', 'Biswas', 'Bose', 'Brar', 'Chakraborty', 'Chatterjee', 'Chaturvedi', 'Chauhan', 'Chavan', 'Cheema', 'Chishti', 'Chopra', 'Chowdary', 'Das', 'Desai', 'Deshmukh', 'Dhillon', 'Dubey', 'Dutta', 'Farooqui', 'Fernandes', 'Gaikwad', 'Gandhi', 'Ganguly', 'Ghosh', 'Gill', 'Goel', 'Gomes', 'Goud', 'Goyal', 'Grewal', 'Gupta', 'Hashmi', 'Hegde', 'Iyengar', 'Iyer', 'Jadhav', 'Jafri', 'Jain', 'Joshi', 'Kadam', 'Kamat', 'Kapoor', 'Khan', 'Khanna', 'Kohli', 'Krishnan', 'Kulkarni', 'Kurup', 'Lobo', 'Majumdar', 'Malhotra', 'Mann', 'Mansoori', 'Mascarenhas', 'Mehra', 'Mehta', 'Memon', 'Menon', 'Mirza', 'Mishra', 'Mittal', 'Modi', 'Mondal', 'Mukherjee', 'Murugan', 'Naidu', 'Nair', 'Nambiar', 'Naqvi', 'Natarajan', 'Pai', 'Pandey', 'Pandya', 'Panicker', 'Parekh', 'Parikh', 'Patel', 'Pathak', 'Pathan', 'Patil', 'Pawar', 'Pereira', 'Pillai', 'Pinto', 'Qureshi', 'Raghavan', 'Rajput', 'Randhawa', 'Rao', 'Rathore', 'Reddy', 'Rizvi', 'Rodrigues', 'Saha', 'Sandhu', 'Sarkar', 'Sastry', 'Saxena', 'Selvam', 'Sen', 'Sethi', 'Setty', 'Shah', 'Shaikh', 'Sharma', 'Shastri', 'Sheikh', 'Shenoy', 'Shetty', 'Shinde', 'Shukla', 'Siddiqui', 'Sidhu', 'Singh', 'Singhal', 'Sodhi', 'Solanki', 'Srivastava', 'Subramanian', 'Sundaram', 'Suri', 'Tandon', 'Tiwari', 'Tripathi', 'Trivedi', 'Upadhyay', 'Usmani', 'Varma', 'Venkataraman', 'Verma', 'Virk', 'Vyas', 'Warrier', 'Yadav', 'Zaidi',
+    'Achari', 'Acharya', 'Agarwal', 'Ansari', 'Arora', 'Baig', 'Bajwa', 'Bakshi', 'Banerjee', 'Bansal', 'Bedi',
+    'Bhat', 'Bhatia', 'Bhatt', 'Bhattacharya', 'Biswas', 'Bose', 'Brar', 'Chakraborty', 'Chary', 'Chatterjee',
+    'Chaturvedi', 'Chauhan', 'Chavan', 'Cheema', 'Chishti', 'Chopra', 'Choudhary', 'Chowdary', 'Das', 'Desai',
+    'Deshmukh', 'Dhillon', 'Dubey', 'Dutta', 'Farooqui', 'Fernandes', 'Gaikwad', 'Gandhi', 'Ganguly', 'Ghosh',
+    'Gill', 'Goel', 'Gomes', 'Goud', 'Goyal', 'Grewal', 'Gupta', 'Hashmi', 'Hegde', 'Iyengar', 'Iyer', 'Jadhav',
+    'Jafri', 'Jain', 'Joshi', 'Kadam', 'Kamat', 'Kamble', 'Kapoor', 'Khan', 'Khanna', 'Khatri', 'Kohli', 'Krishnan',
+    'Kulkarni', 'Kurup', 'Lobo', 'Mahajan', 'Majumdar', 'Malhotra', 'Mann', 'Mansoori', 'Mascarenhas', 'Mehra',
+    'Mehta', 'Memon', 'Menon', 'Mirza', 'Mishra', 'Mittal', 'Modi', 'Mondal', 'Mukherjee', 'Murugan', 'Naidu',
+    'Nair', 'Nambiar', 'Naqvi', 'Natarajan', 'Nayak', 'Pai', 'Pandey', 'Pandya', 'Panicker', 'Parekh', 'Parikh',
+    'Patel', 'Pathak', 'Pathan', 'Patil', 'Pawar', 'Pereira', 'Pillai', 'Pinto', 'Prajapati', 'Qureshi', 'Raghavan',
+    'Rajput', 'Randhawa', 'Rao', 'Rathore', 'Rawat', 'Reddy', 'Rizvi', 'Rodrigues', 'Saha', 'Sandhu', 'Sarkar',
+    'Sastry', 'Saxena', 'Selvam', 'Sen', 'Sethi', 'Setty', 'Shah', 'Shaikh', 'Sharma', 'Shastri', 'Sheikh',
+    'Shenoy', 'Shetty', 'Shinde', 'Shukla', 'Siddiqui', 'Sidhu', 'Singh', 'Singhal', 'Sodhi', 'Solanki',
+    'Srivastava', 'Subramanian', 'Sundaram', 'Suri', 'Tandon', 'Tiwari', 'Tripathi', 'Trivedi', 'Upadhyay',
+    'Usmani', 'Varma', 'Venkataraman', 'Verma', 'Virk', 'Vyas', 'Warrier', 'Yadav', 'Zaidi',
 ]
 
 # Names sent to Deepgram (speech-to-text) as "key terms" at the start of every English or Hindi call
 # (see stt_service.py). Deepgram then hears these names right the first time, instead of English words
 # ("Reddy", not "ready"). This is a separate, short list on purpose: Deepgram allows about 500 tokens of
 # key terms, and a long list pulls unusual names towards common ones. Add names that keep coming out
-# wrong in call transcripts. The full lists above are used only by the matcher below.
+# wrong in call transcripts. The full lists above are used by the matcher below.
 STT_KEYTERMS: List[str] = [
     # Common in Telangana / Andhra Pradesh
     "Srinivas", "Venkatesh", "Nagaraju", "Srikanth", "Sravan", "Vamsi", "Chaitanya", "Yadagiri", "Mallesh",
@@ -116,9 +294,14 @@ class IndianNameMatcher:
     MIN_SCORE = 0.72
 
     def __init__(self) -> None:
-        names = sorted(set(SOUTH_INDIAN_NAMES + NORTH_INDIAN_NAMES + CHRISTIAN_NAMES + SURNAMES))
+        names = sorted(set(MALE_NAMES + FEMALE_NAMES + UNISEX_NAMES + SURNAMES))
         self.names = names
         self.exact: Dict[str, str] = {name.lower(): name for name in names}
+        # lowercase name -> male | female | unisex | surname (which list it is in)
+        self.kinds: Dict[str, str] = {}
+        lists = (("surname", SURNAMES), ("unisex", UNISEX_NAMES), ("female", FEMALE_NAMES), ("male", MALE_NAMES))
+        for kind, group in lists:
+            self.kinds.update({name.lower(): kind for name in group})
         # (name, lowercase, sound key), grouped by the key's first letter so a lookup only scans one group
         self._index: Dict[str, List[Tuple[str, str, str]]] = {}
         for name in names:
@@ -153,6 +336,10 @@ class IndianNameMatcher:
     def is_known(self, word: str) -> bool:
         return word.lower() in self.exact
 
+    def kind_of(self, name: str) -> Optional[str]:
+        """male | female | unisex | surname, or None for a name not in the files."""
+        return self.kinds.get(name.strip().lower())
+
     def match_name(self, heard: str, top_k: int = 3) -> List[Tuple[str, float]]:
         """The names that best match a heard word or phrase, best first: [(name, score 0..1)].
 
@@ -180,11 +367,13 @@ class IndianNameMatcher:
         scored.sort(key=lambda item: item[1], reverse=True)
         return scored[:top_k]
 
-    def find_misheard_names(self, text: str) -> List[Tuple[str, List[str]]]:
+    def find_misheard_names(self, text: str, gender: Optional[str] = None) -> List[Tuple[str, List[str]]]:
         """Words in the caller's reply that look like a misheard Indian name: [(heard, [likely names])].
 
         Words that already are a known name are left alone (heard right). Only English letters are
-        checked (Hindi or Telugu script is skipped).
+        checked (Hindi or Telugu script is skipped). gender (male | female), when the patient's gender is
+        already known from the call (e.g. "my daughter"), puts names of that gender first and drops names of
+        the other gender if any other name fits.
         """
         tokens = re.findall(r"[a-z']+", text.lower().replace("’", "'"))
         tokens = [t.replace("'", "") for t in tokens]
@@ -196,7 +385,10 @@ class IndianNameMatcher:
                 # Skip what is only filler, or contains a name that was heard right
                 if all(w in FILLER_WORDS for w in words) or any(self.is_known(w) for w in words):
                     continue
-                matches = self.match_name("".join(words))
+                matches = self.match_name("".join(words), top_k=6)
+                if gender in ("male", "female"):
+                    fitting = [m for m in matches if self.kind_of(m[0]) != ("female" if gender == "male" else "male")]
+                    matches = fitting or matches
                 if matches:
                     options.append((matches[0][1], start, size, " ".join(words), [n for n, _ in matches[:3]]))
         found: List[Tuple[int, str, List[str]]] = []
@@ -209,9 +401,9 @@ class IndianNameMatcher:
             found.append((start, heard, names))
         return [(heard, names) for _, heard, names in sorted(found)[:2]]
 
-    def build_llm_name_hint(self, text: str) -> Optional[str]:
+    def build_llm_name_hint(self, text: str, gender: Optional[str] = None) -> Optional[str]:
         """A private note for the agent when the caller's reply may hold a misheard Indian name, else None."""
-        found = self.find_misheard_names(text)
+        found = self.find_misheard_names(text, gender)
         if not found:
             return None
         guesses = "; ".join(f"\"{heard}\" may be {' or '.join(names)}" for heard, names in found)
@@ -220,6 +412,64 @@ class IndianNameMatcher:
             f"caller's last reply. {guesses}. If one of these fits, use it, then check it with the caller as usual "
             f"(\"Just to confirm, the patient's name is ..., is that correct?\"). Never ask them to spell it."
         )
+
+
+FIRST_NAME_KINDS = ("male", "female", "unisex")
+
+# The patient usually has the caller's surname (or father's/husband's initial) for these relations.
+# In-laws, sisters (often married into another family), friends and others are left alone.
+SURNAME_SHARING_RELATIONS = {
+    "mother", "father", "wife", "husband", "daughter", "son", "brother",
+    "grandfather", "grandmother", "grandson", "granddaughter",
+}
+
+
+def normalize_name(heard: str) -> str:
+    """The name to save, from the name the caller confirmed, each word looked up in all the lists:
+
+    - a known name (any list) gets its usual spelling: "sreeja reddy" -> "Sreeja Reddy"
+    - the first word, if not known, may be a close spelling of a first name: "Sreejaa" -> "Sreeja"
+    - a surname (or any later word) that is not in the lists is kept exactly as said: "kodali" -> "Kodali"
+    - a single letter is kept as an initial: "sreeja k" -> "Sreeja K"
+    """
+    words = re.findall(r"[A-Za-z]+", heard or "")
+    if not words:
+        return (heard or "").strip()
+    out = []
+    for i, word in enumerate(words):
+        lower = word.lower()
+        if len(word) == 1:
+            out.append(word.upper())
+        elif lower in name_matcher.exact:
+            out.append(name_matcher.exact[lower])
+        else:
+            close = None
+            if i == 0:
+                close = next((n for n, score in name_matcher.match_name(word, top_k=3)
+                              if score >= 0.9 and name_matcher.kind_of(n) in FIRST_NAME_KINDS), None)
+            out.append(close or word[:1].upper() + word[1:].lower())
+    return " ".join(out)
+
+
+def family_surname(patient_name: str, caller_name: Optional[str], relation: Optional[str]) -> Optional[str]:
+    """The surname (or initial) to add when a family member was booked with a first name only, else None.
+
+    "Sreeja", caller "Ramesh Reddy", daughter -> "Reddy"   (the caller's surname)
+    "Sreeja", caller "Ramesh Kodali", daughter -> "Kodali" (a surname not in the lists, as said)
+    "Sreeja", caller "Ramesh" or "K Ramesh", daughter -> "R" (no surname: the caller's first-name initial)
+    "Sreeja", any caller, friend -> None.  "Sreeja Reddy" (already has one) -> None.
+    """
+    if relation not in SURNAME_SHARING_RELATIONS or not caller_name or len(patient_name.split()) != 1:
+        return None
+    words = normalize_name(caller_name).split()
+    given = next((w for w in words if len(w) > 1), None)
+    if given is None:
+        return None
+    later = [w for w in words[words.index(given) + 1:] if len(w) > 1]
+    surname = next((w for w in reversed(later) if name_matcher.kind_of(w) == "surname"), None)
+    if surname is None:
+        surname = next((w for w in reversed(later) if name_matcher.kind_of(w) not in FIRST_NAME_KINDS), None)
+    return surname or given[0]
 
 
 def asked_for_name(agent_reply: str) -> bool:

@@ -10,6 +10,12 @@ export interface Appointment {
   doctor_requested: string | null
   patient_id: number | null
   patient_name: string
+  /** male | female, worked out on the call; null when it could not be told */
+  patient_gender?: string | null
+  /** How the patient is related to the caller: self, daughter, son, friend ... */
+  patient_relation?: string | null
+  /** What the gender was taken from: relation | caller said | name | caller's voice */
+  gender_source?: string | null
   phone_number: string | null
   call_log_id: number | null
   call_ref: string | null

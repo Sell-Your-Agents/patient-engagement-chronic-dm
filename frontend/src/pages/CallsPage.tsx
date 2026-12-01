@@ -28,7 +28,7 @@ const RANGE_WORDS: Record<Range, string> = { today: 'today', '7d': 'in the last 
 
 /** Finished calls only (a call shows up here once it has ended), newest first, paged on the server. */
 export function CallsPage() {
-  const search = useSearch({ strict: false }) as { open?: number | string }
+  const search = useSearch({ strict: false }) as { open?: number | string; intent?: string; range?: Range }
   const navigate = useNavigate()
   useEffect(() => {
     if (search.open) navigate({ to: '/calls/$id', params: { id: String(search.open) }, search: { from: 'calls' }, replace: true })
@@ -42,6 +42,13 @@ export function CallsPage() {
   const setLanguage = (v: string) => set('language', v)
   const setBooking = (v: string) => set('booking', v)
   const setRange = (v: Range) => set('range', v)
+  // Arriving from a link that names a filter (e.g. the dashboard's Patient Inquiries): apply it on a fresh first page
+  useEffect(() => {
+    if (!search.intent && !search.range) return
+    set('intent', search.intent || '')
+    set('range', search.range || 'all')
+    set('page', 1)
+  }, [search.intent, search.range, set])
   const [term, setTerm] = useState(q.trim())
   const [filtersOpen, setFiltersOpen] = useState(false)
   const filtersRef = useRef<HTMLDivElement>(null)

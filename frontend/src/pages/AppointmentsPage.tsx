@@ -62,11 +62,14 @@ const tabOf = (a: Appointment, today: string): Exclude<Tab, 'all'> => appointmen
 
 const CHIPS: { key: Tab; title: string; sub: string; tone: string }[] = [
   { key: 'pending', title: 'Pending', sub: 'Booked by the AI agent', tone: 't-warn' },
+  { key: 'all', title: 'All', sub: 'Every appointment', tone: 't-acc' },
   { key: 'upcoming', title: 'Upcoming', sub: 'Confirmed visits', tone: 't-ok' },
   { key: 'past', title: 'Past', sub: 'Visited appointments', tone: 't-info' },
   { key: 'cancelled', title: 'Cancelled', sub: 'No longer coming', tone: 't-mute' },
-  { key: 'all', title: 'All', sub: 'Every appointment', tone: 't-acc' },
 ]
+
+/** Quick picks for the cancel box; staff can also type their own. */
+const CANCEL_REASONS = ['Patient requested on call', 'Patient not reachable', 'Doctor unavailable', 'Duplicate booking', 'Booked by mistake']
 
 const EMPTY_TEXT: Record<Tab, string> = {
   all: 'No appointments yet.',
@@ -119,6 +122,11 @@ export function AppointmentsPage() {
   const [confirming, setConfirming] = useState<Appointment | null>(null)
   const [rescheduling, setRescheduling] = useState<Appointment | null>(null)
   const [cancelling, setCancelling] = useState<Appointment | null>(null)
+  const [cancelReason, setCancelReason] = useState('')
+  // A fresh reason each time the cancel box opens; a patient's own request on a call is pre-filled
+  useEffect(() => {
+    setCancelReason(cancelling?.status === 'cancel_requested' ? 'Patient requested on call' : '')
+  }, [cancelling])
   const [creating, setCreating] = useState(false)
   // A row opened from a link (Call Records, notifications): briefly highlighted
   const [flash, setFlash] = useState<number | null>(null)
@@ -310,7 +318,7 @@ export function AppointmentsPage() {
                           {a.change_note && (
                             <small className={`block break-words font-bold ${a.status === 'cancel_requested' ? 'text-bad' : 'text-warn'}`}>{plainTime(a.change_note)}</small>
                           )}
-                          <span className="mt-1 inline-block text-[12px] font-bold text-brand">{isOpen ? '▴ Hide notes' : '▾ Appointment notes'}</span>
+                          <span className="mt-1 inline-block text-[12px] font-bold text-brand">{isOpen ? '▴ Hide appointment details' : '▾ Appointment details'}</span>
                         </td>
                         <td className="overflow-hidden">
                           <AppointmentStatusBadge status={a.status} />
@@ -362,17 +370,43 @@ export function AppointmentsPage() {
             ? 'The patient asked to cancel this appointment on a call. Confirm it, and let the patient know it is cancelled.'
             : 'Let the patient know it is cancelled.'}
         </p>
+        <div className="mt-4">
+          <span className="lbl mb-1.5 block">Reason for cancelling</span>
+          <div className="mb-2 flex flex-wrap gap-1.5">
+            {CANCEL_REASONS.map((r) => (
+              <button
+                key={r}
+                type="button"
+                className={`chip cursor-pointer ${cancelReason === r ? '!border-[var(--accent)] !text-[var(--accent)] font-semibold' : ''}`}
+                onClick={() => setCancelReason(r)}
+              >
+                {r}
+              </button>
+            ))}
+          </div>
+          <textarea
+            className="field !h-20 py-2"
+            value={cancelReason}
+            onChange={(e) => setCancelReason(e.target.value)}
+            placeholder="Pick a reason above or type one, e.g. Patient is travelling"
+            maxLength={300}
+            aria-label="Reason for cancelling"
+          />
+        </div>
         <div className="mt-5 flex justify-end gap-2">
           <button className="btn" onClick={() => setCancelling(null)}>
             Keep it
           </button>
           <button
             className="btn d"
-            disabled={update.isPending}
+            disabled={update.isPending || cancelReason.trim().length < 3}
+            title={cancelReason.trim().length < 3 ? 'Add a reason first' : undefined}
             onClick={() => {
               if (!cancelling) return
+              const line = `Cancelled: ${cancelReason.trim()}`
+              const staff_notes = cancelling.staff_notes ? `${cancelling.staff_notes}\n${line}` : line
               update.mutate(
-                { id: cancelling.id, status: 'cancelled' },
+                { id: cancelling.id, status: 'cancelled', staff_notes },
                 { ...done('Appointment cancelled', savedAndHeard(cancelling).name || ''), onSettled: () => setCancelling(null) },
               )
             }}
@@ -438,6 +472,8 @@ function AppointmentNotes({ a, doctorHours }: { a: Appointment; doctorHours: str
   const facts: [string, string | null | undefined][] = [
     ['Patient', [name, a.phone_number].filter(Boolean).join(' · ')],
     ['Name said on the call', said],
+    ['Gender', a.patient_gender ? sentenceCase(a.patient_gender) : null],
+    ['Who booked', a.patient_relation ? (a.patient_relation === 'self' ? 'The patient themselves' : `The patient's ${a.patient_relation}`) : null],
     ['Doctor', a.doctor_id ? `${a.doctor_name}${a.doctor_specialty ? ` · ${a.doctor_specialty}` : ''}` : a.doctor_requested || 'Not chosen yet'],
     ['Doctor available', doctorHours],
     ['Visit', a.start_at ? visitLabel(a.start_at) : 'Day not set yet'],
@@ -452,13 +488,13 @@ function AppointmentNotes({ a, doctorHours }: { a: Appointment; doctorHours: str
     <div className="appt-notes">
       <div className="appt-notes-top">
         <div className="min-w-0 p-4">
-          <span className="lbl mb-2 block">Appointment notes</span>
+          <span className="lbl mb-2 block">Appointment details</span>
           <div className="grid grid-cols-[160px_minmax(0,1fr)] gap-x-3 gap-y-1 text-[13.5px] leading-snug">
             {facts
               .filter(([, v]) => v)
               .map(([k, v]) => (
                 <Fragment key={k}>
-                  <span className="text-ink-muted">{k}</span>
+                  <span className="font-semibold text-ink-soft">{k}</span>
                   <b className="min-w-0 break-words">{v}</b>
                 </Fragment>
               ))}
@@ -478,7 +514,7 @@ function AppointmentNotes({ a, doctorHours }: { a: Appointment; doctorHours: str
       </div>
       {a.source === 'agent' && (
         <div className="appt-story">
-          <span className="lbl mb-1.5 block">Why they called and what they said</span>
+          <span className="lbl mb-1.5 block">Summary</span>
           <p>{a.call_summary || (a.call_log_id ? 'The call summary appears here a few seconds after the call ends.' : 'No call is linked to this request.')}</p>
         </div>
       )}
@@ -571,7 +607,7 @@ function ConfirmModal({ appointment: a, doctors, mode, onClose }: { appointment:
 
   return (
     <Modal open onClose={onClose} title={rescheduling ? 'Reschedule appointment' : 'Confirm appointment'} subtitle={`${savedAndHeard(a).name || 'Patient'} · ${a.phone_number || 'no number'}`}>
-      <div className="space-y-3.5">
+      <div className="dark-labels space-y-3.5">
         <div className="kv !grid-cols-2 text-[13px]">
           <div>
             <span className="lbl">Asked for</span>
@@ -589,14 +625,7 @@ function ConfirmModal({ appointment: a, doctors, mode, onClose }: { appointment:
           )}
         </div>
         {a.change_note && <p className="warnbox !text-[13px]">{a.change_note}</p>}
-        {rescheduling ? (
-          <p className="text-[13px] text-ink-soft">
-            Currently: <b>{a.doctor_name}</b>, <b>{a.start_at ? visitLabel(a.start_at) : 'day not set'}</b>. Choose the new doctor, day or time, and let the
-            patient know. {a.status === 'confirmed' ? 'It stays confirmed.' : a.status === 'cancel_requested' ? 'This also keeps the appointment (no cancellation).' : 'It stays pending until you confirm it.'}
-          </p>
-        ) : (
-          <p className="text-[13px] text-ink-soft">Call the patient first and agree the doctor, day and rough time. Confirm only what they agreed to.</p>
-        )}
+        {!rescheduling && <p className="text-[13px] text-ink">Call the patient first and agree the doctor, day and rough time. Confirm only what they agreed to.</p>}
         <VisitPicker doctors={doctors} doctorId={doctorId} setDoctorId={setDoctorId} visit={visit} setVisit={setVisit} />
         <label className="block">
           <span className="lbl mb-1.5 block">Staff notes (optional)</span>

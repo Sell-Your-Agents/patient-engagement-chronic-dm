@@ -109,12 +109,6 @@ export function SettingsPage() {
             <span className="text-ink-soft">AI agent</span>
             <b>{info?.agent_name || '—'}</b>
           </div>
-          <div className="flagrow">
-            <span className="text-ink-soft">Session</span>
-            <button className="btn sm d" onClick={() => useAuthStore.getState().logout()}>
-              <Icon name="logout" className="h-3.5 w-3.5" /> Sign out
-            </button>
-          </div>
         </Panel>
 
         <Panel title="Keyboard shortcuts" subtitle="Work without the mouse">

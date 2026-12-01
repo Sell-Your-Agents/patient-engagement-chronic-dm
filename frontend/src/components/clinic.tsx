@@ -94,10 +94,10 @@ export function BookingLink({ status, callId, from = 'calls' }: { status: string
   )
 }
 
-/** Appointment status in the words staff use ("Pending confirmation" until staff confirm it). */
+/** Appointment status in the words staff use ("Pending" until staff confirm it). */
 export function AppointmentStatusBadge({ status }: { status: string }) {
   const map: Record<string, { label: string; cls: string }> = {
-    pending: { label: 'Pending confirmation', cls: 'warn' },
+    pending: { label: 'Pending', cls: 'warn' },
     confirmed: { label: 'Confirmed by Staff', cls: 'ok' },
     cancel_requested: { label: 'Wants to cancel', cls: 'bad' },
     completed: { label: 'Completed', cls: 'info' },
@@ -167,8 +167,8 @@ export function appointmentList(a: { status: string; start_at: string | null }, 
   if (a.status === 'cancel_requested') return 'cancel'
   if (a.status === 'cancelled') return 'cancelled'
   if (a.status === 'completed') return 'past'
-  // Confirmed: upcoming until its day has passed (then it waits in Past to be marked Visited)
-  return a.start_at && a.start_at.slice(0, 10) < today ? 'past' : 'upcoming'
+  // Confirmed: upcoming for the whole of its day (local time); from the next day it moves to Past to be marked Visited
+  return a.start_at && localISODate(new Date(a.start_at)) < today ? 'past' : 'upcoming'
 }
 
 /** "Showing only: Anita Grewal  ✕ Clear" above a list filtered to one patient. */

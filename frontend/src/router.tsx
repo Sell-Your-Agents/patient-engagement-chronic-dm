@@ -99,6 +99,15 @@ const callListRoute = new Route({
   getParentRoute: () => rootRoute,
   path: '/calls',
   component: CallsPage,
+  // intent / range: open the list already filtered (e.g. from the dashboard's Patient Inquiries); open: jump to one call
+  validateSearch: (s: Record<string, unknown>): { intent?: string; range?: 'all' | 'today' | '7d' | '30d'; open?: number } => {
+    const out: { intent?: string; range?: 'all' | 'today' | '7d' | '30d'; open?: number } = {}
+    if (typeof s.intent === 'string' && s.intent) out.intent = s.intent
+    if (s.range === 'all' || s.range === 'today' || s.range === '7d' || s.range === '30d') out.range = s.range
+    const n = Number(s.open)
+    if (Number.isFinite(n) && n > 0) out.open = n
+    return out
+  },
 })
 
 // One call: record, summary, next steps, transcript, recording

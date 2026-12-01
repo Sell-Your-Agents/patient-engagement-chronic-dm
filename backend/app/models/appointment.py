@@ -46,6 +46,12 @@ class Appointment(Base):
     # The doctor or specialty as the caller asked for it ("General Physician", "Dr. Agarwal")
     doctor_requested: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
     patient_name: Mapped[str] = mapped_column(String(120))
+    # male | female, worked out on the call (see gender_inference.py); null when it could not be told
+    patient_gender: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
+    # How the patient is related to the caller: self, daughter, son, mother, friend ...
+    patient_relation: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    # What the gender was taken from: relation | caller said | name | caller's voice
+    gender_source: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     phone_number: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     # The caller's preferred time in words ("Tomorrow around 5 PM", "Tomorrow evening")

@@ -22,6 +22,8 @@ class Patient(Base):
     phone_number: Mapped[str] = mapped_column(String(20), unique=True, index=True)
     # en | hi | te (the language of their latest call)
     preferred_language: Mapped[str] = mapped_column(String(5), default="en")
+    # male | female, from an appointment booked on a call for this person (null when not known)
+    gender: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

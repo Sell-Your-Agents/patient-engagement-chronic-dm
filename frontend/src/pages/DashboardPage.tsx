@@ -23,15 +23,7 @@ export function DashboardPage() {
 
       <div className="grid g4 mb-3.5">
         <Kpi
-          label="Calls today"
-          value={data.calls_today}
-          hint={data.live_calls ? `${data.live_calls} in progress now` : `${data.calls_period} in the last ${data.days} days`}
-          icon="phoneIncoming"
-          tone="a"
-          to="/calls"
-        />
-        <Kpi
-          label="Needs staff follow-up"
+          label="Inquiries"
           value={data.pending_follow_ups}
           hint={data.urgent_follow_ups ? `${data.urgent_follow_ups} urgent: call now` : 'People to call back'}
           icon={data.urgent_follow_ups ? 'alert' : 'phoneCall'}
@@ -40,7 +32,15 @@ export function DashboardPage() {
           to="/follow-ups"
         />
         <Kpi label="Pending appointments" value={data.pending_appointments} hint={pendingNote} icon="calendar" tone="violet" to="/appointments" />
-        <Kpi label="Upcoming visits" value={data.confirmed_upcoming} hint="Confirmed by staff, from today" icon="checkCircle" tone="ok" to="/appointments" />
+        <Kpi label="Confirmed appointments" value={data.confirmed_upcoming} hint="Confirmed by staff, from today" icon="checkCircle" tone="ok" to="/appointments" />
+        <Kpi
+          label="Agent calls"
+          value={data.calls_today}
+          hint={data.live_calls ? `${data.live_calls} in progress now` : `Today · ${data.calls_period} in the last ${data.days} days`}
+          icon="phoneIncoming"
+          tone="a"
+          to="/calls"
+        />
       </div>
 
       {/* Row 2: today's schedule | calls per day */}
@@ -57,7 +57,7 @@ export function DashboardPage() {
       {/* Row 3: why people called | the last five calls */}
       <div className="grid g2">
         <Panel title="Patient Inquiries" subtitle={`Why people called · last ${data.days} days`}>
-          <ShareBars counts={data.intents} labels={INTENT_LABELS} empty="No calls yet" />
+          <ShareBars counts={data.intents} labels={INTENT_LABELS} empty="No calls yet" days={data.days} />
           <div className="mx-4 mb-4 border-t border-line-soft pt-3">
             <div className="lbl mb-2">Languages</div>
             {Object.keys(data.languages).length === 0 ? (
@@ -101,9 +101,17 @@ function TodaySchedule() {
     <Panel
       className="flex min-w-0 flex-col"
       title="Today's schedule"
-      subtitle={items.length ? `${items.length} appointment${items.length === 1 ? '' : 's'} across ${doctors} doctor${doctors === 1 ? '' : 's'}` : 'No appointments today'}
+      subtitle={
+        items.length ? (
+          <Link to="/appointments" search={{ from: 'dashboard' }} className={LINK} title="Open Appointments">
+            {items.length} Appointment{items.length === 1 ? '' : 's'} Scheduled with {doctors} Doctor{doctors === 1 ? '' : 's'}
+          </Link>
+        ) : (
+          'No appointments today'
+        )
+      }
       right={
-        <Link to="/appointments" className="btn sm">
+        <Link to="/appointments" search={{ from: 'dashboard' }} className={`btn sm ${LINK}`}>
           All
         </Link>
       }
@@ -113,14 +121,20 @@ function TodaySchedule() {
       ) : (
         <div className="max-h-[300px] overflow-y-auto px-4 pb-4">
           {items.map((a) => (
-            <div key={a.id} className="flex gap-3">
+            <Link
+              key={a.id}
+              to="/appointments"
+              search={{ open: a.id, from: 'dashboard' }}
+              className="group -mx-2 flex gap-3 rounded-md px-2 pt-1 hover:bg-line-soft"
+              title="Open this appointment"
+            >
               <span className="w-[72px] shrink-0 pt-0.5 text-right text-[13px] font-bold tabular-nums">{formatTime(a.start_at)}</span>
               <div className="relative flex w-3 shrink-0 justify-center">
                 <span className="absolute inset-y-0 w-px bg-line" />
                 <span className="relative mt-1.5 h-2.5 w-2.5 rounded-full" style={{ background: dot[a.status] || 'var(--mute)' }} />
               </div>
               <div className="min-w-0 flex-1 pb-4">
-                <b className="block truncate text-[14px]">{a.patient_saved_name || a.patient_name}</b>
+                <b className="block truncate text-[14px] text-[var(--accent)] group-hover:underline">{a.patient_saved_name || a.patient_name}</b>
                 <small className="block truncate text-[12.5px] text-ink-muted" title={[a.doctor_name, a.reason].filter(Boolean).join(' · ')}>
                   {[a.doctor_name, a.reason].filter(Boolean).join(' · ')}
                 </small>
@@ -128,13 +142,16 @@ function TodaySchedule() {
                   <AppointmentStatusBadge status={a.status} />
                 </span>
               </div>
-            </div>
+            </Link>
           ))}
         </div>
       )}
     </Panel>
   )
 }
+
+/** Link styling for dashboard hyperlinks: accent colour, underline on hover. */
+const LINK = 'font-semibold text-[var(--accent)] hover:underline'
 
 /** The last five finished calls; click one to open it, or All for Call Records. */
 function RecentCalls() {
@@ -145,9 +162,13 @@ function RecentCalls() {
     <Panel
       className="flex min-w-0 flex-col"
       title="Latest calls"
-      subtitle="The most recent calls to the clinic"
+      subtitle={
+        <Link to="/calls" className={LINK} title="Open Call Records">
+          The most recent calls to the clinic
+        </Link>
+      }
       right={
-        <Link to="/calls" className="btn sm">
+        <Link to="/calls" className={`btn sm ${LINK}`}>
           All
         </Link>
       }
@@ -162,13 +183,13 @@ function RecentCalls() {
               <button
                 key={c.id}
                 type="button"
-                className="recent-call"
+                className="recent-call group"
                 onClick={() => navigate({ to: '/calls/$id', params: { id: String(c.id) }, search: { from: 'dashboard' } })}
                 title="Open this call: transcript and recording"
               >
                 <Avatar name={name} size={32} />
                 <span className="min-w-0 flex-1">
-                  <b className="block truncate text-[13.5px]">{name}</b>
+                  <b className="block truncate text-[13.5px] text-[var(--accent)] group-hover:underline">{name}</b>
                   <small className="block truncate text-[12px] text-ink-muted">
                     {c.call_ref} · {friendlyTime(c.started_at || c.created_at, true)} · {formatLength(c.duration_seconds)}
                     {c.language ? ` · ${LANGUAGE_LABELS[c.language] || c.language}` : ''}
@@ -257,17 +278,37 @@ function CallsChart({ data }: { data: DashboardData }) {
   )
 }
 
-/** Share of calls per category: label and count in ink, one accent bar for magnitude. */
-function ShareBars({ counts, labels, empty }: { counts: Record<string, number>; labels: Record<string, string>; empty: string }) {
-  const rows = Object.entries(counts).sort((a, b) => b[1] - a[1])
+/** Share of calls per category, largest first with "Other" always last; each row opens Call Records filtered to it. */
+/** Patient Inquiries in priority order: what staff must act on soonest comes first. */
+const INTENT_ORDER = [
+  'emergency',
+  'appointment_booking',
+  'human_assistance',
+  'appointment_change',
+  'missed_call_callback',
+  'doctor_enquiry',
+  'clinic_info',
+]
+
+function ShareBars({ counts, labels, empty, days }: { counts: Record<string, number>; labels: Record<string, string>; empty: string; days: number }) {
+  // Fixed priority order (most urgent first); "Other" always last; any unknown reason just before Other
+  const rank = (key: string) => (key === 'other' ? 999 : INTENT_ORDER.indexOf(key) === -1 ? 998 : INTENT_ORDER.indexOf(key))
+  const rows = Object.entries(counts).sort((a, b) => rank(a[0]) - rank(b[0]) || b[1] - a[1])
   const total = rows.reduce((sum, [, n]) => sum + n, 0)
+  const range = days <= 1 ? 'today' : days <= 7 ? '7d' : days <= 30 ? '30d' : 'all'
   if (!total) return <div className="px-4 pb-5 text-[13px] text-ink-muted">{empty}</div>
   return (
-    <div className="space-y-3 px-4 pb-4">
+    <div className="space-y-1 px-2 pb-4">
       {rows.map(([key, n]) => (
-        <div key={key} title={`${labels[key] || key}: ${n} of ${total} calls`}>
+        <Link
+          key={key}
+          to="/calls"
+          search={{ intent: key, range }}
+          className="group block rounded-md px-2 py-1.5 hover:bg-line-soft focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+          title={`${labels[key] || key}: ${n} of ${total} calls · view these calls`}
+        >
           <div className="mb-1 flex justify-between gap-2 text-[13px]">
-            <span className="truncate text-ink-soft">{labels[key] || key.replace(/_/g, ' ')}</span>
+            <span className="truncate text-ink-soft group-hover:text-[var(--accent)] group-hover:underline">{labels[key] || key.replace(/_/g, ' ')}</span>
             <b>
               {n} <span className="font-normal text-ink-muted">· {Math.round((n / total) * 100)}%</span>
             </b>
@@ -275,7 +316,7 @@ function ShareBars({ counts, labels, empty }: { counts: Record<string, number>; 
           <span className="bar">
             <i style={{ width: `${(n / total) * 100}%` }} />
           </span>
-        </div>
+        </Link>
       ))}
     </div>
   )

@@ -131,6 +131,12 @@ async def finalize_call(call_log_id: int, db: AsyncSession, transcript: str, dur
     patient = await _upsert_patient(db, call, name, contact, chosen_language)
     if patient is not None:
         call.patient_id = patient.id
+        # The gender worked out on the call, only if the record is for the same person (family members share phones)
+        # and has no gender yet (one set by staff in the patient form is never overwritten)
+        booked = appointments[0] if appointments else None
+        same_person = booked and (patient.name or "").strip().lower() == (booked.patient_name or "").strip().lower()
+        if same_person and booked.patient_gender and not patient.gender:
+            patient.gender = booked.patient_gender
         for model in (Appointment, FollowUp):
             await db.execute(
                 update(model).where(model.call_log_id == call_log_id, model.patient_id.is_(None)).values(patient_id=patient.id)
