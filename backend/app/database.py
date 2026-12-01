@@ -61,6 +61,9 @@ AsyncSessionLocal = async_sessionmaker(engine, class_=AsyncSession, expire_on_co
 # Nullable columns added after a table was first created: create_all never alters an existing
 # table, so these are added here when missing (keeps an existing test database working).
 _NEW_COLUMNS = {
+    "call_logs": {
+        "recording_sid": "VARCHAR(40)",
+    },
     "appointments": {
         "change_note": "VARCHAR(300)",
         "patient_gender": "VARCHAR(10)",

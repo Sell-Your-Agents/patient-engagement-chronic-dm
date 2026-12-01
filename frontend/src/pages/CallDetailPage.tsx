@@ -300,6 +300,8 @@ function ListenAndRead({ call }: { call: CallDetail }) {
   const [speed, setSpeed] = useState(1);
   const [now, setNow] = useState(0);
   const [playing, setPlaying] = useState(false);
+  // Twilio recordings come as MP3, our own server's as WAV
+  const [ext, setExt] = useState("wav");
   const [length, setLength] = useState(0);
   // True after the user scrolls the transcript by hand while it plays: stop following the audio
   const [detached, setDetached] = useState(false);
@@ -317,6 +319,7 @@ function ListenAndRead({ call }: { call: CallDetail }) {
         if (cancelled) return;
         objectUrl = URL.createObjectURL(blob);
         setUrl(objectUrl);
+        setExt(blob.type.includes("mpeg") ? "mp3" : "wav");
         wavePeaks(blob)
           .then((p) => !cancelled && setPeaks(p))
           .catch(
@@ -382,7 +385,7 @@ function ListenAndRead({ call }: { call: CallDetail }) {
           {call.recording_url ? "Recording & transcript" : "Transcript"}
         </b>
         {url && (
-          <a href={url} download={`${call.call_ref}.wav`} className="btn sm">
+          <a href={url} download={`${call.call_ref}.${ext}`} className="btn sm">
             Download
           </a>
         )}

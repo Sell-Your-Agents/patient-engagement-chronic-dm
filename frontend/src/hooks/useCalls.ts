@@ -120,7 +120,9 @@ export function useCall(id: number | null) {
       if (!c) return false
       if (c.status === 'in-progress') return 2000
       const ended = c.ended_at ? Date.now() - new Date(/[zZ]|[+-]\d\d:\d\d$/.test(c.ended_at) ? c.ended_at : `${c.ended_at}Z`).getTime() : Infinity
-      return !c.summary && c.turns.length > 0 && ended < 60_000 ? 3000 : false
+      if (!c.summary && c.turns.length > 0 && ended < 60_000) return 3000
+      // Twilio sends the recording link a little after the call ends: keep checking for it briefly
+      return !c.recording_url && ended < 90_000 ? 5000 : false
     },
   })
 }

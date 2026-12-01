@@ -33,8 +33,8 @@ SIM_SID_PREFIX = "SIM"
 # Said to the caller when nobody at the front desk picks up (in Maya's voice, the caller's language)
 BUSY_MESSAGES = {
     "en": "Sorry, all our staff are busy right now. We have passed on your details, and our clinic team will contact you soon. Thank you for calling.",
-    "hi": "माफ़ कीजिए, अभी हमारे सभी staff व्यस्त हैं। हमने आपकी जानकारी आगे भेज दी है, हमारी clinic team जल्द ही आपसे संपर्क करेगी। call करने के लिए धन्यवाद।",
-    "te": "క్షమించండి, ప్రస్తుతం మా సిబ్బంది అందరూ బిజీగా ఉన్నారు. మీ వివరాలు పంపించాము, మా clinic team త్వరలో మిమ్మల్ని సంప్రదిస్తారు. call చేసినందుకు ధన్యవాదాలు.",
+    "hi": "माफ़ कीजिए, अभी हमारे सभी स्टाफ़ व्यस्त हैं। हमने आपकी जानकारी आगे भेज दी है, हमारी क्लिनिक टीम जल्द ही आपको कॉल करेगी। कॉल करने के लिए धन्यवाद।",
+    "te": "సారీ, ఇప్పుడు మా స్టాఫ్ అందరూ బిజీగా ఉన్నారు. మీ వివరాలు పంపించాము, మా క్లినిక్ టీమ్ త్వరలో మీకు కాల్ చేస్తారు. కాల్ చేసినందుకు థాంక్యూ.",
 }
 LANGUAGE_DIGITS = {"te": "1", "hi": "2", "en": "3"}
 _busy_audio_cache: Dict[str, bytes] = {}
@@ -62,15 +62,41 @@ def _url(path: str, **params) -> str:
     return f"{url}?{urlencode(params)}" if params else url
 
 
-async def start_call_recording(call_sid: Optional[str]) -> None:
-    """Start recording a call that is already connected (inbound calls can only be recorded this way)."""
+async def start_call_recording(call_sid: Optional[str], call_id: int) -> bool:
+    """Ask Twilio to record a call that is already connected. False if it could not start.
+
+    Twilio records the whole phone call, so a transfer is recorded too (caller and staff talking).
+    When the recording is ready, Twilio posts its link to /twilio/clinic/recording, which saves it
+    on the call record.
+    """
     if not is_twilio_call(call_sid):
-        return
+        return False
     try:
-        await asyncio.to_thread(_client().calls(call_sid).recordings.create)
-        logger.info(f"[{call_sid}] Recording started")
+        await asyncio.to_thread(
+            _client().calls(call_sid).recordings.create,
+            recording_status_callback=_url("/twilio/clinic/recording", call_id=call_id),
+            recording_status_callback_method="POST",
+            recording_status_callback_event=["completed"],
+        )
+        logger.info(f"[{call_sid}] Twilio recording started")
+        return True
     except Exception as exc:
-        logger.warning(f"[{call_sid}] Could not start recording: {exc}")
+        logger.warning(f"[{call_sid}] Could not start the Twilio recording: {exc}")
+        return False
+
+
+def is_twilio_recording_url(url: Optional[str]) -> bool:
+    return bool(url) and url.startswith("https://api.twilio.com/")
+
+
+async def fetch_twilio_recording(url: str) -> bytes:
+    """Download a recording from Twilio as MP3 (Twilio recording links need the account login)."""
+    import httpx
+
+    async with httpx.AsyncClient(timeout=60.0, follow_redirects=True) as http:
+        response = await http.get(f"{url}.mp3", auth=(settings.twilio_account_sid, settings.twilio_auth_token))
+        response.raise_for_status()
+        return response.content
 
 
 def _room(call_sid: str) -> str:
