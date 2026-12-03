@@ -155,7 +155,7 @@ export function PatientDetailPage() {
                 ] as const
               ).map(([k, l]) => (
                 <button key={k} className={`tab ${filter === k ? 'on' : ''}`} onClick={() => setFilter(k)}>
-                  {l}
+                  {l} ({k === 'all' ? entries.length : entries.filter((e) => e.kind === k).length})
                 </button>
               ))}
             </div>

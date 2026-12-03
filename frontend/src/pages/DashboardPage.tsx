@@ -15,7 +15,7 @@ export function DashboardPage() {
   if (error || !data) return <ErrorState text="Could not load the dashboard" onRetry={() => refetch()} />
 
   const pendingNote =
-    info?.appointment_integration === 'none' ? 'No clinic booking system connected: staff confirm every request' : 'Pending until staff confirm'
+    info?.appointment_integration === 'none' ? 'No clinic booking system connected: staff confirms every request' : 'Pending until staff confirms'
 
   return (
     <div>
@@ -32,9 +32,9 @@ export function DashboardPage() {
           to="/follow-ups"
         />
         <Kpi label="Pending appointments" value={data.pending_appointments} hint={pendingNote} icon="calendar" tone="violet" to="/appointments" />
-        <Kpi label="Confirmed appointments" value={data.confirmed_upcoming} hint="Confirmed by staff, from today" icon="checkCircle" tone="ok" to="/appointments" />
+        <Kpi label="Confirmed appointments" value={data.confirmed_upcoming} hint="Confirmed appointments, today and upcoming" icon="checkCircle" tone="ok" to="/appointments" />
         <Kpi
-          label="Agent calls"
+          label="Inbound Calls"
           value={data.calls_today}
           hint={data.live_calls ? `${data.live_calls} in progress now` : `Today · ${data.calls_period} in the last ${data.days} days`}
           icon="phoneIncoming"
@@ -191,7 +191,7 @@ function RecentCalls() {
                 <span className="min-w-0 flex-1">
                   <b className="block truncate text-[13.5px] text-[var(--accent)] group-hover:underline">{name}</b>
                   <small className="block truncate text-[12px] text-ink-muted">
-                    {c.call_ref} · {friendlyTime(c.started_at || c.created_at, true)} · {formatLength(c.duration_seconds)}
+                    <span className="group-hover:text-[var(--ink-2)] group-hover:underline">{c.call_ref}</span> · {friendlyTime(c.started_at || c.created_at, true)} · {formatLength(c.duration_seconds)}
                     {c.language ? ` · ${LANGUAGE_LABELS[c.language] || c.language}` : ''}
                   </small>
                 </span>

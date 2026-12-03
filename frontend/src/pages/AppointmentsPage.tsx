@@ -63,8 +63,8 @@ const tabOf = (a: Appointment, today: string): Exclude<Tab, 'all'> => appointmen
 const CHIPS: { key: Tab; title: string; sub: string; tone: string }[] = [
   { key: 'pending', title: 'Pending', sub: 'Booked by the AI agent', tone: 't-warn' },
   { key: 'all', title: 'All', sub: 'Every appointment', tone: 't-acc' },
-  { key: 'upcoming', title: 'Upcoming', sub: 'Confirmed visits', tone: 't-ok' },
-  { key: 'past', title: 'Past', sub: 'Visited appointments', tone: 't-info' },
+  { key: 'upcoming', title: 'Confirmed', sub: 'Confirmed visits', tone: 't-ok' },
+  { key: 'past', title: 'Past', sub: 'Completed and Missed visits', tone: 't-info' },
   { key: 'cancelled', title: 'Cancelled', sub: 'No longer coming', tone: 't-mute' },
 ]
 
@@ -264,7 +264,7 @@ export function AppointmentsPage() {
               <thead>
                 <tr>
                   <th>Patient</th>
-                  <th>Visit</th>
+                  <th>Visiting Date</th>
                   <th>Purpose of visit</th>
                   <th>Status</th>
                   <th>Actions</th>
@@ -514,7 +514,7 @@ function AppointmentNotes({ a, doctorHours }: { a: Appointment; doctorHours: str
       </div>
       {a.source === 'agent' && (
         <div className="appt-story">
-          <span className="lbl mb-1.5 block">Summary</span>
+          <span className="lbl mb-1.5 block !text-[var(--ink-2)]">Summary</span>
           <p>{a.call_summary || (a.call_log_id ? 'The call summary appears here a few seconds after the call ends.' : 'No call is linked to this request.')}</p>
         </div>
       )}

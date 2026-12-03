@@ -543,7 +543,7 @@ function ListenAndRead({ call }: { call: CallDetail }) {
       {call.recording_url && (
         <p className="mx-4 mb-3 shrink-0 border-t border-line-soft pt-2 text-[12px] text-ink-muted">
           The caller heard the recording notice at the start of the call. Only
-          signed-in clinic staff can play or recordings.
+          signed-in clinic staff can play recordings.
         </p>
       )}
     </div>
