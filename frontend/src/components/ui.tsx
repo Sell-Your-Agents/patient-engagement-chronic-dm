@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Link, useLocation, useNavigate } from '@tanstack/react-router'
 import { Icon, type IconName } from './Icon'
-import { usePatients } from '../hooks/usePatients'
+import { useSearchResults } from '../hooks/useSearchResults'
+import { followUpOutcome } from '../hooks/useFollowUps'
 import { useAuthStore } from '../store/authStore'
 import { useThemeStore, resolvedMode } from '../store/themeStore'
 import { openPalette } from '../lib/nav'
-import { markRestore, type BackTarget } from '../lib/backNav'
+import { fromPath, markRestore, type BackTarget, type From } from '../lib/backNav'
 import { NotificationBell } from './NotificationBell'
 
 /* ------------------------------------------------------------------ */
@@ -72,6 +73,7 @@ export function PageHeader({
               <Link
                 to={back.to}
                 params={back.params as never}
+                search={back.search as never}
                 className="btn sm no-print"
                 // Going back to a list brings it back as it was left (tab, filters, page, scroll)
                 onClick={() => markRestore(back.to)}
@@ -134,16 +136,116 @@ function UserBadge() {
 
 type QuickAction = { label: string; hint: string; icon: IconName; tone: Tone; key: string; run: () => void }
 
+/** One result in the header dropdown; it opens the item's own page (with a back button to the search). */
+type PeekItem = {
+  key: string
+  group: string
+  count: number
+  title: string
+  sub: string
+  icon: IconName
+  tone: Tone
+  to: string
+  params?: Record<string, string>
+  search: Record<string, unknown>
+}
+
+const PEEK = 5
+
 /**
- * Header search. Clicking it with nothing typed shows the quick actions;
- * typing searches patients by name, MRN or phone. "/" focuses it from anywhere.
+ * Loads the matches for the header dropdown. Mounted only while something is typed, so the lists it reads
+ * are not polled on every page all the time. It draws nothing itself; the dropdown shows what it reports.
+ */
+function SearchPeek({ term, from, onItems }: { term: string; from: From | undefined; onItems: (items: PeekItem[], loading: boolean) => void }) {
+  const r = useSearchResults(term, { callPageSize: PEEK })
+  const items: PeekItem[] = [
+    ...r.patients.slice(0, PEEK).map((p) => ({
+      key: `p${p.id}`,
+      group: 'Patients',
+      count: r.counts.patients,
+      title: p.name,
+      sub: p.phone_number,
+      icon: 'users' as IconName,
+      tone: 'a' as Tone,
+      to: '/patients/$id',
+      params: { id: String(p.id) },
+      search: { from },
+    })),
+    ...r.appointments.slice(0, PEEK).map((a) => ({
+      key: `a${a.id}`,
+      group: 'Appointments',
+      count: r.counts.appointments,
+      title: a.patient_saved_name || a.patient_name,
+      sub: [a.doctor_name || a.doctor_requested || 'Doctor not chosen', APPOINTMENT_WORDS[a.status] || a.status].join(' · '),
+      icon: 'calendar' as IconName,
+      tone: 'violet' as Tone,
+      to: '/appointments',
+      search: { open: a.id, from },
+    })),
+    ...r.followUps.slice(0, PEEK).map((row) => ({
+      key: `f${row.key}`,
+      group: 'Follow-ups',
+      count: r.counts['follow-ups'],
+      title: row.lead.patient_saved_name || row.lead.patient_name || row.lead.phone_number || 'Unknown caller',
+      sub: [followUpOutcome(row.lead), row.open ? 'To call back' : 'Done'].join(' · '),
+      icon: 'clock' as IconName,
+      tone: (row.urgent ? 'bad' : 'warn') as Tone,
+      to: '/follow-ups',
+      search: { q: row.lead.call_ref || row.lead.phone_number || row.lead.patient_name, tab: row.open ? 'pending' : 'done', from },
+    })),
+    ...r.calls.slice(0, PEEK).map((c) => ({
+      key: `c${c.id}`,
+      group: 'Call records',
+      count: r.counts.calls,
+      title: c.patient_saved_name || c.patient_name || 'Unknown caller',
+      sub: [c.call_ref, friendlyTime(c.started_at || c.created_at, true)].join(' · '),
+      icon: 'phone' as IconName,
+      tone: 'info' as Tone,
+      to: '/calls/$id',
+      params: { id: String(c.id) },
+      search: { from },
+    })),
+    ...r.doctors.slice(0, PEEK).map((d) => ({
+      key: `d${d.id}`,
+      group: 'Doctors',
+      count: r.counts.doctors,
+      title: d.name,
+      sub: d.specialty,
+      icon: 'stethoscope' as IconName,
+      tone: 'ok' as Tone,
+      to: '/appointments',
+      search: { doctor: d.id, from },
+    })),
+  ]
+  const signature = `${r.loading}|${items.map((i) => `${i.key}:${i.count}:${i.sub}`).join(',')}`
+  useEffect(() => {
+    onItems(items, r.loading)
+  }, [signature]) // eslint-disable-line react-hooks/exhaustive-deps
+  return null
+}
+
+const APPOINTMENT_WORDS: Record<string, string> = {
+  pending: 'Pending',
+  confirmed: 'Confirmed',
+  cancel_requested: 'Wants to cancel',
+  completed: 'Completed',
+  cancelled: 'Cancelled',
+}
+
+/**
+ * Header search. Clicking it with nothing typed shows the quick actions. Typing searches everything (patients,
+ * appointments, follow-ups, calls, doctors) by name, phone or call ID. Picking a result opens it, with a back
+ * button to the page the search was made on (e.g. "← Dashboard"). "/" focuses it from anywhere.
  */
 export function GlobalSearch() {
   const navigate = useNavigate()
+  // Results opened from here come back to this page
+  const origin = fromPath(useLocation().pathname)
   const [q, setQ] = useState('')
-  const { data: patients } = usePatients()
+  const [term, setTerm] = useState('')
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(0)
+  const [peek, setPeek] = useState<{ items: PeekItem[]; loading: boolean }>({ items: [], loading: false })
   const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -152,6 +254,12 @@ export function GlobalSearch() {
     return () => window.removeEventListener('focus-search', focus)
   }, [])
 
+  // Search a moment after typing stops
+  useEffect(() => {
+    const t = window.setTimeout(() => setTerm(q.trim()), 250)
+    return () => window.clearTimeout(t)
+  }, [q])
+
   const actions: QuickAction[] = [
     { label: 'Pending appointment requests', hint: 'Confirm requests the agent recorded', icon: 'calendar', tone: 'violet', key: 'B', run: () => navigate({ to: '/appointments' }) },
     { label: 'Follow-ups', hint: 'Callers waiting for the clinic to call back', icon: 'clock', tone: 'warn', key: 'F', run: () => navigate({ to: '/follow-ups' }) },
@@ -159,16 +267,9 @@ export function GlobalSearch() {
     { label: 'Command palette', hint: 'Jump anywhere, run actions', icon: 'terminal', tone: 'mute', key: 'Ctrl K', run: openPalette },
   ]
 
-  const term = q.trim().toLowerCase()
-  const results = useMemo(() => {
-    if (!term) return []
-    return (patients || [])
-      .filter(
-        (p) => p.name.toLowerCase().includes(term) || p.phone_number.replace(/\s/g, '').includes(term.replace(/\s/g, '')),
-      )
-      .slice(0, 6)
-  }, [term, patients])
-  const count = term ? results.length : actions.length
+  const typed = q.trim()
+  const items = typed && term === typed ? peek.items : []
+  const count = typed ? items.length : actions.length
 
   const close = () => {
     setQ('')
@@ -176,11 +277,14 @@ export function GlobalSearch() {
     inputRef.current?.blur()
   }
   const pick = (i: number) => {
-    if (term) {
-      const p = results[i]
-      if (!p) return
+    if (typed) {
+      const it = items[i]
+      if (!it) return
       close()
-      navigate({ to: '/patients/$id', params: { id: String(p.id) } })
+      // No back button when the result is on the page we are already on (it would point to itself)
+      const search = { ...it.search }
+      if (!search.from || (!it.params && fromPath(it.to) === origin)) delete search.from
+      navigate({ to: it.to, params: it.params as never, search: search as never })
     } else {
       const a = actions[i]
       if (!a) return
@@ -219,28 +323,40 @@ export function GlobalSearch() {
             pick(active)
           } else if (e.key === 'Escape') close()
         }}
-        aria-label="Search patients or pick a quick action"
-        placeholder="Search patient name or phone"
+        aria-label="Search everything or pick a quick action"
+        placeholder="Search name, phone or call ID"
         autoComplete="off"
       />
       <kbd>/</kbd>
+      {open && term && <SearchPeek term={term} from={origin} onItems={(list, loading) => setPeek({ items: list, loading })} />}
       {open && (
         <div className="sres">
-          {term ? (
+          {typed ? (
             <>
-              <div className="h">Patients</div>
-              {results.length === 0 ? (
-                <div className="empty">No patient matches “{q.trim()}”</div>
+              {items.length === 0 ? (
+                <div className="empty">{term !== typed || peek.loading ? 'Searching…' : `Nothing matches “${typed}”`}</div>
               ) : (
-                results.map((p, i) => (
-                  <button key={p.id} className={i === active ? 'act' : ''} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(i)} onMouseEnter={() => setActive(i)}>
-                    <Avatar name={p.name} size={30} />
-                    <span className="min-w-0">
-                      <b className="block truncate">{p.name}</b>
-                      <small className="block truncate text-ink-muted">{p.phone_number}</small>
-                    </span>
-                  </button>
-                ))
+                items.map((it, i) => {
+                  const first = i === 0 || items[i - 1]!.group !== it.group
+                  return (
+                    <div key={it.key}>
+                      {first && (
+                        <div className="h">
+                          {it.group} · {it.count}
+                        </div>
+                      )}
+                      <button className={i === active ? 'act' : ''} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(i)} onMouseEnter={() => setActive(i)}>
+                        <span className={`ico ${it.tone}`}>
+                          <Icon name={it.icon} className="h-4 w-4" />
+                        </span>
+                        <span className="min-w-0">
+                          <b className="block truncate">{it.title}</b>
+                          <small className="block truncate text-ink-muted">{it.sub}</small>
+                        </span>
+                      </button>
+                    </div>
+                  )
+                })
               )}
             </>
           ) : (
@@ -258,7 +374,7 @@ export function GlobalSearch() {
                   <kbd className="k shrink-0">{a.key}</kbd>
                 </button>
               ))}
-              <div className="h !normal-case !tracking-normal">Or start typing to find a patient</div>
+              <div className="h !normal-case !tracking-normal">Or type a name, phone number or call ID to search everything</div>
             </>
           )}
         </div>

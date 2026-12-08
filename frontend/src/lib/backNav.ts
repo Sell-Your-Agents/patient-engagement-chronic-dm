@@ -26,6 +26,8 @@ export type From =
 export interface BackTarget {
   to: string
   params?: Record<string, string>
+  /** Query string to go back with (the Search page's term and filters) */
+  search?: Record<string, unknown>
   label: string
 }
 
@@ -37,6 +39,17 @@ const PAGES: Record<string, BackTarget> = {
   patients: { to: '/patients', label: 'All patients' },
   doctors: { to: '/doctors', label: 'Doctors' },
   'call-agent': { to: '/call-agent', label: 'Call the Agent' },
+}
+
+/** The `from` value for links clicked on the page at `pathname` (e.g. "/" -> dashboard, "/calls/7" -> call-7). */
+export function fromPath(pathname: string): From | undefined {
+  const path = pathname.replace(/\/+$/, '') || '/'
+  if (path === '/') return 'dashboard'
+  const page = Object.entries(PAGES).find(([, t]) => t.to === path)
+  if (page) return page[0] as From
+  const m = path.match(/^\/(patients|calls)\/(\d+)$/)
+  if (m) return `${m[1] === 'patients' ? 'patient' : 'call'}-${Number(m[2])}` as From
+  return undefined
 }
 
 /** Keep only a valid `from` value from the URL. */

@@ -14,6 +14,7 @@ import {
 import { PageHeader, Modal, Avatar, EmptyState, ErrorState, TableSkeleton, Pagination, Spinner, paginate, friendlyTime, sentenceCase, plainTime } from '../components/ui'
 import { toast, errorText } from '../components/toast'
 import { Icon } from '../components/Icon'
+import { matchFollowUp } from '../lib/search'
 import { backTarget, useListState, useScrollMemory, type From } from '../lib/backNav'
 
 type Tab = 'pending' | 'done' | 'all'
@@ -50,28 +51,44 @@ function groupByCall(items: FollowUp[]): CallGroup[] {
 
 export function FollowUpsPage() {
   // Tab, outcome filter and page: kept while a call or patient is open, so coming back shows the list as it was
-  const search = useSearch({ from: '/follow-ups' }) as { patient?: number; from?: From }
+  const search = useSearch({ from: '/follow-ups' }) as { patient?: number; q?: string; tab?: Tab; from?: From }
   const navigate = useNavigate()
-  // Opened from a patient's page: a back button returns there (kept in state; the URL is cleaned below)
-  const [cameFrom] = useState(search.from)
   const { state: view, set, restored } = useListState('/follow-ups', {
-    tab: 'pending' as Tab,
+    tab: (search.tab || 'pending') as Tab,
     kind: '',
     page: 1,
     // One patient only (from a patient's page); Clear or a refresh shows everyone again
     patientId: (search.patient || null) as number | null,
+    // Name, phone or call ID typed in the search box (or given by the Search page)
+    q: search.q || '',
+    // Opened from another page (Search, a patient): a back button returns there. Kept with the list (the URL
+    // is cleaned below), so it is still there after looking at a call and coming back.
+    from: search.from as From | undefined,
   })
-  const { tab, kind, page, patientId } = view
+  const { tab, kind, page, patientId, q, from: cameFrom } = view
   const setPatientId = (v: number | null) => set('patientId', v)
+  const setQ = (v: string) => {
+    set('q', v)
+    set('page', 1)
+  }
   useEffect(() => {
+    if (search.from) set('from', search.from)
     if (search.patient) {
       setPatientId(search.patient)
       set('tab', 'pending')
       set('kind', '')
+      set('q', '')
+    }
+    if (search.q) {
+      set('q', search.q)
+      set('tab', search.tab || 'pending')
+      set('kind', '')
+      set('patientId', null)
+      set('page', 1)
     }
     // Clean the URL so a refresh shows everyone
-    if (search.patient || search.from) navigate({ to: '/follow-ups', search: {}, replace: true })
-  }, [search.patient]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (search.patient || search.q || search.from) navigate({ to: '/follow-ups', search: {}, replace: true })
+  }, [search.patient, search.q, search.tab, search.from]) // eslint-disable-line react-hooks/exhaustive-deps
   const setTab = (v: Tab) => set('tab', v)
   const setKind = (v: string) => set('kind', v)
   const setPage = (v: number) => set('page', v)
@@ -82,7 +99,7 @@ export function FollowUpsPage() {
   useScrollMemory('/follow-ups', restored, !!data)
 
   const all = (data || [])
-    .filter((t) => (!kind || t.kind === kind) && (!patientId || t.patient_id === patientId))
+    .filter((t) => (!kind || t.kind === kind) && (!patientId || t.patient_id === patientId) && matchFollowUp(t, q))
     .sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0))
   // One row per call. A call is "to call back" while any of its tasks is open, and "done" once all are finished,
   // so Follow up + Done = All.
@@ -148,6 +165,13 @@ export function FollowUpsPage() {
                 </option>
               ))}
             </select>
+            <input
+              className="field !h-[34px] !w-56"
+              placeholder="Name, phone or SS-1125"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              aria-label="Search follow-ups"
+            />
           </div>
         }
       />

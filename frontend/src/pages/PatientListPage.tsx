@@ -1,17 +1,25 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { usePatients } from '../hooks/usePatients'
 import { INTENT_LABELS, LANGUAGE_LABELS } from '../hooks/useCalls'
 import { PageHeader, Avatar, EmptyState, ErrorState, TableSkeleton, Pagination, paginate, friendlyTime, formatDate, utcDate } from '../components/ui'
 import { PatientFormModal } from '../components/PatientForm'
 import { Icon } from '../components/Icon'
-import { useListState, useScrollMemory } from '../lib/backNav'
+import { backTarget, useListState, useScrollMemory, type From } from '../lib/backNav'
 
 export function PatientListPage() {
   const navigate = useNavigate()
-  // Search and page: kept while a patient is open, so "All patients" brings the list back as it was
-  const { state: view, set, restored } = useListState('/patients', { q: '', page: 1 })
-  const { q, page } = view
+  const search = useSearch({ strict: false }) as { q?: string; from?: From }
+  // Search and page: kept while a patient is open, so "All patients" brings the list back as it was.
+  // from: opened from another page (Search); a back button returns there, also after opening a patient.
+  const { state: view, set, restored } = useListState('/patients', { q: search.q || '', page: 1, from: search.from as From | undefined })
+  const { q, page, from: cameFrom } = view
+  useEffect(() => {
+    if (search.q) set('q', search.q)
+    if (search.from) set('from', search.from)
+    // Clean the URL so a refresh shows everyone
+    if (search.q || search.from) navigate({ to: '/patients', search: {}, replace: true })
+  }, [search.q, search.from]) // eslint-disable-line react-hooks/exhaustive-deps
   const setQ = (v: string) => set('q', v)
   const setPage = (v: number) => set('page', v)
   const [term, setTerm] = useState(q.trim())
@@ -37,7 +45,8 @@ export function PatientListPage() {
     <div>
       <PageHeader
         title="Patients"
-        subtitle="Everyone who has called the clinic and given their name, plus anyone staff added"
+        back={cameFrom ? backTarget(cameFrom, { to: '/patients', label: 'All patients' }) : undefined}
+        subtitle={cameFrom ? undefined : 'Everyone who has called the clinic and given their name, plus anyone staff added'}
         actions={
           <>
             <input className="field !h-[34px] !w-60" placeholder="Search name or phone" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search patients" />

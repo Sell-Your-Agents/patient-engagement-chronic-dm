@@ -4,38 +4,31 @@ import { useCallPage, callerName, INTENT_LABELS, LANGUAGE_LABELS, type Call, typ
 import { PageHeader, EmptyState, ErrorState, TableSkeleton, Pagination, Avatar, friendlyTime, formatLength } from '../components/ui'
 import { IntentBadge, LanguageBadge, BookingLink } from '../components/clinic'
 import { Icon } from '../components/Icon'
-import { useListState, useOnChange, useScrollMemory } from '../lib/backNav'
+import { RANGES, rangeStart, type Range } from '../lib/callRange'
+import { backTarget, useListState, useOnChange, useScrollMemory, type From } from '../lib/backNav'
 
 const PAGE_SIZE = 20
-const RANGES = [
-  { key: 'all', label: 'All time' },
-  { key: 'today', label: 'Today' },
-  { key: '7d', label: '7 days' },
-  { key: '30d', label: '30 days' },
-] as const
-type Range = (typeof RANGES)[number]['key']
-
-function rangeStart(range: Range): string | undefined {
-  if (range === 'all') return undefined
-  const d = new Date()
-  d.setHours(0, 0, 0, 0)
-  if (range === '7d') d.setDate(d.getDate() - 6)
-  if (range === '30d') d.setDate(d.getDate() - 29)
-  return d.toISOString()
-}
-
 const RANGE_WORDS: Record<Range, string> = { today: 'today', '7d': 'in the last 7 days', '30d': 'in the last 30 days', all: '' }
 
 /** Finished calls only (a call shows up here once it has ended), newest first, paged on the server. */
 export function CallsPage() {
-  const search = useSearch({ strict: false }) as { open?: number | string; intent?: string; range?: Range }
+  const search = useSearch({ strict: false }) as { open?: number | string; intent?: string; range?: Range; q?: string; from?: From }
   const navigate = useNavigate()
   useEffect(() => {
     if (search.open) navigate({ to: '/calls/$id', params: { id: String(search.open) }, search: { from: 'calls' }, replace: true })
   }, [search.open, navigate])
   // Filters, search and page: kept while a call is open, so "All call records" brings the list back as it was
-  const { state: view, set, restored } = useListState('/calls', { page: 1, q: '', intent: '', language: '', booking: '', range: 'all' as Range })
-  const { page, q, intent, language, booking, range } = view
+  const { state: view, set, restored } = useListState('/calls', {
+    page: 1,
+    q: search.q || '',
+    intent: '',
+    language: '',
+    booking: '',
+    range: (search.range || 'all') as Range,
+    // Opened from another page (Search): a back button returns there, also after looking at a call
+    from: search.from as From | undefined,
+  })
+  const { page, q, intent, language, booking, range, from: cameFrom } = view
   const setPage = (n: number) => set('page', n)
   const setQ = (v: string) => set('q', v)
   const setIntent = (v: string) => set('intent', v)
@@ -44,11 +37,21 @@ export function CallsPage() {
   const setRange = (v: Range) => set('range', v)
   // Arriving from a link that names a filter (e.g. the dashboard's Patient Inquiries): apply it on a fresh first page
   useEffect(() => {
-    if (!search.intent && !search.range) return
+    if (!search.intent && !search.range && !search.q) return
     set('intent', search.intent || '')
     set('range', search.range || 'all')
     set('page', 1)
-  }, [search.intent, search.range, set])
+    if (search.q) {
+      set('q', search.q)
+      set('language', '')
+      set('booking', '')
+    }
+  }, [search.intent, search.range, search.q, set])
+  // A search link (Search page): remember where it came from, then clean the URL so a refresh shows every call
+  useEffect(() => {
+    if (search.from) set('from', search.from)
+    if (search.q || search.from) navigate({ to: '/calls', search: {}, replace: true })
+  }, [search.q, search.from]) // eslint-disable-line react-hooks/exhaustive-deps
   const [term, setTerm] = useState(q.trim())
   const [filtersOpen, setFiltersOpen] = useState(false)
   const filtersRef = useRef<HTMLDivElement>(null)
@@ -104,7 +107,7 @@ export function CallsPage() {
 
   return (
     <div>
-      <PageHeader title="Call Records" />
+      <PageHeader title="Call Records" back={cameFrom ? backTarget(cameFrom, { to: '/calls', label: 'All call records' }) : undefined} />
 
       <div className="mb-3.5 flex flex-wrap items-center gap-2">
         <select className="field !h-[34px] !w-auto font-bold" value={booking} onChange={(e) => setBooking(e.target.value)} aria-label="Booking">

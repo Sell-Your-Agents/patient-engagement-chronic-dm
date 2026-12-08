@@ -19,6 +19,7 @@ import { AppointmentStatusBadge, PatientFilterChip, appointmentList, WEEKDAYS, h
 import { toast, errorText } from '../components/toast'
 import { Icon } from '../components/Icon'
 import { savedAndHeard } from '../hooks/useFollowUps'
+import { matchAppointment } from '../lib/search'
 import { backTarget, useListState, useOnChange, useScrollMemory, type From } from '../lib/backNav'
 import { LANGUAGE_LABELS } from '../hooks/useCalls'
 
@@ -81,22 +82,41 @@ const EMPTY_TEXT: Record<Tab, string> = {
 }
 
 export function AppointmentsPage() {
-  const search = useSearch({ strict: false }) as { doctor?: number; patient?: number; open?: number; call?: number; from?: From }
+  const search = useSearch({ strict: false }) as {
+    doctor?: number
+    patient?: number
+    open?: number
+    call?: number
+    q?: string
+    tab?: Tab
+    from?: From
+  }
   const navigate = useNavigate()
-  // Opened from another page (Call Records, Follow-ups, Doctors, a patient): show a button back there.
-  // Kept in state because the URL is cleaned after a linked appointment is opened.
-  const [cameFrom] = useState(search.from)
   // Tab, doctor, search, page and the open notes: kept while a call is open, so coming back shows the list as it was
   const { state: view, set, restored } = useListState('/appointments', {
-    tab: 'pending' as Tab,
+    tab: (search.tab || (search.q ? 'all' : 'pending')) as Tab,
     doctorId: search.doctor ? String(search.doctor) : '',
     // One patient only (from a patient's page); Clear or a refresh shows everyone again
     patientId: (search.patient || null) as number | null,
-    q: '',
+    q: search.q || '',
     page: 1,
     expanded: null as number | null,
+    // Opened from another page (Search, Call Records, Follow-ups, Doctors, a patient): a button back there.
+    // Kept with the list (the URL is cleaned), so it is still there after looking at a call and coming back.
+    from: search.from as From | undefined,
   })
-  const { tab, doctorId, patientId, q, page, expanded } = view
+  const { tab, doctorId, patientId, q, page, expanded, from: cameFrom } = view
+  useEffect(() => {
+    if (search.from) set('from', search.from)
+  }, [search.from]) // eslint-disable-line react-hooks/exhaustive-deps
+  // A search link (Search page): show those matches, in the chosen list
+  useEffect(() => {
+    if (!search.q) return
+    set('q', search.q)
+    set('tab', search.tab || 'all')
+    set('doctorId', '')
+    set('patientId', null)
+  }, [search.q, search.tab]) // eslint-disable-line react-hooks/exhaustive-deps
   const setPatientId = (v: number | null) => set('patientId', v)
   const setTab = (v: Tab) => set('tab', v)
   const setDoctorId = (v: string) => set('doctorId', v)
@@ -117,8 +137,8 @@ export function AppointmentsPage() {
   }, [search.patient]) // eslint-disable-line react-hooks/exhaustive-deps
   // A doctor link (Doctors page) filters once; the URL is cleaned so a refresh shows every doctor again
   useEffect(() => {
-    if ((search.doctor || search.patient || search.from) && !search.open && !search.call) navigate({ to: '/appointments', search: {}, replace: true })
-  }, [search.doctor, search.patient]) // eslint-disable-line react-hooks/exhaustive-deps
+    if ((search.doctor || search.patient || search.q || search.from) && !search.open && !search.call) navigate({ to: '/appointments', search: {}, replace: true })
+  }, [search.doctor, search.patient, search.q]) // eslint-disable-line react-hooks/exhaustive-deps
   const [confirming, setConfirming] = useState<Appointment | null>(null)
   const [rescheduling, setRescheduling] = useState<Appointment | null>(null)
   const [cancelling, setCancelling] = useState<Appointment | null>(null)
@@ -141,14 +161,10 @@ export function AppointmentsPage() {
   useScrollMemory('/appointments', restored && !search.open && !search.call, !!all)
 
   const today = localISODate(new Date())
-  const term = q.trim().toLowerCase()
-  const digits = term.replace(/\D/g, '')
   const list = (all || []).filter((a) => {
     if (patientId && a.patient_id !== patientId) return false
     if (doctorId && String(a.doctor_id) !== doctorId) return false
-    if (!term) return true
-    const names = [a.patient_name, a.patient_saved_name, a.call_ref].filter(Boolean).join(' ').toLowerCase()
-    return names.includes(term) || (digits.length >= 3 && (a.phone_number || '').replace(/\D/g, '').includes(digits))
+    return matchAppointment(a, q)
   })
   const counts: Record<Tab, number> = { all: list.length, pending: 0, cancel: 0, upcoming: 0, past: 0, cancelled: 0 }
   for (const a of list) counts[tabOf(a, today)]++
@@ -249,7 +265,7 @@ export function AppointmentsPage() {
             <ErrorState text="Could not load appointments" onRetry={() => refetch()} />
           </div>
         ) : shown.length === 0 ? (
-          <EmptyState icon="calendar" text={term || doctorId || patientId ? 'No appointments match.' : EMPTY_TEXT[tab]} />
+          <EmptyState icon="calendar" text={q.trim() || doctorId || patientId ? 'No appointments match.' : EMPTY_TEXT[tab]} />
         ) : (
           <div className="scroll">
             {/* Each row is short; click it to open the appointment notes underneath */}

@@ -42,6 +42,14 @@ const patientListRoute = new Route({
   getParentRoute: () => rootRoute,
   path: '/patients',
   component: PatientListPage,
+  // q: open the list already searched; from: the page that link was on (a back button returns there)
+  validateSearch: (s: Record<string, unknown>): { q?: string; from?: From } => {
+    const out: { q?: string; from?: From } = {}
+    if (typeof s.q === 'string' && s.q.trim()) out.q = s.q
+    const from = parseFrom(s.from)
+    if (from) out.from = from
+    return out
+  },
 })
 
 const patientDetailRoute = new Route({
@@ -64,11 +72,14 @@ const followUpsRoute = new Route({
   getParentRoute: () => rootRoute,
   path: '/follow-ups',
   component: FollowUpsPage,
-  // patient: show only this patient's follow-ups; from: the page that link was on (a back button returns there)
-  validateSearch: (s: Record<string, unknown>): { patient?: number; from?: From } => {
-    const out: { patient?: number; from?: From } = {}
+  // patient: show only this patient's follow-ups; q / tab: open it already searched (from Search);
+  // from: the page that link was on (a back button returns there)
+  validateSearch: (s: Record<string, unknown>): { patient?: number; q?: string; tab?: 'pending' | 'done' | 'all'; from?: From } => {
+    const out: { patient?: number; q?: string; tab?: 'pending' | 'done' | 'all'; from?: From } = {}
     const n = Number(s.patient)
     if (Number.isFinite(n) && n > 0) out.patient = n
+    if (typeof s.q === 'string' && s.q.trim()) out.q = s.q
+    if (s.tab === 'pending' || s.tab === 'done' || s.tab === 'all') out.tab = s.tab
     const from = parseFrom(s.from)
     if (from) out.from = from
     return out
@@ -76,16 +87,27 @@ const followUpsRoute = new Route({
 })
 
 // Appointments
+type AppointmentSearch = {
+  doctor?: number
+  patient?: number
+  open?: number
+  call?: number
+  q?: string
+  tab?: 'pending' | 'upcoming' | 'past' | 'cancelled' | 'all'
+  from?: From
+}
 const appointmentListRoute = new Route({
   getParentRoute: () => rootRoute,
   path: '/appointments',
   component: AppointmentsPage,
   // doctor: filter by doctor; open: open this appointment's notes; call: open the appointment recorded on this call;
-  // from: the page that link was on (a back button returns there)
-  validateSearch: (s: Record<string, unknown>): { doctor?: number; patient?: number; open?: number; call?: number; from?: From } => {
-    const out: { doctor?: number; patient?: number; open?: number; call?: number; from?: From } = {}
+  // q / tab: open it already searched (from Search); from: the page that link was on (a back button returns there)
+  validateSearch: (s: Record<string, unknown>): AppointmentSearch => {
+    const out: AppointmentSearch = {}
     const from = parseFrom(s.from)
     if (from) out.from = from
+    if (typeof s.q === 'string' && s.q.trim()) out.q = s.q
+    if (s.tab === 'pending' || s.tab === 'upcoming' || s.tab === 'past' || s.tab === 'cancelled' || s.tab === 'all') out.tab = s.tab
     for (const k of ['doctor', 'patient', 'open', 'call'] as const) {
       const n = Number(s[k])
       if (Number.isFinite(n) && n > 0) out[k] = n
@@ -100,8 +122,12 @@ const callListRoute = new Route({
   path: '/calls',
   component: CallsPage,
   // intent / range: open the list already filtered (e.g. from the dashboard's Patient Inquiries); open: jump to one call
-  validateSearch: (s: Record<string, unknown>): { intent?: string; range?: 'all' | 'today' | '7d' | '30d'; open?: number } => {
-    const out: { intent?: string; range?: 'all' | 'today' | '7d' | '30d'; open?: number } = {}
+  // q: open it already searched (from Search); from: the page that link was on (a back button returns there)
+  validateSearch: (s: Record<string, unknown>): { intent?: string; range?: 'all' | 'today' | '7d' | '30d'; open?: number; q?: string; from?: From } => {
+    const out: { intent?: string; range?: 'all' | 'today' | '7d' | '30d'; open?: number; q?: string; from?: From } = {}
+    if (typeof s.q === 'string' && s.q.trim()) out.q = s.q
+    const from = parseFrom(s.from)
+    if (from) out.from = from
     if (typeof s.intent === 'string' && s.intent) out.intent = s.intent
     if (s.range === 'all' || s.range === 'today' || s.range === '7d' || s.range === '30d') out.range = s.range
     const n = Number(s.open)
