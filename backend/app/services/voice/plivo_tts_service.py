@@ -53,7 +53,7 @@ class PlivoTTSService:
 
                 "language": "te",
 
-                "voice_id": "v2jq1LG20JPbAVrlTWmZ",  # Abhiram, Telugu
+                "voice_id": "cXEjlQTYG6DCOlWVjGe9",  # Pavan, Telugu
 
             },
 
@@ -61,7 +61,7 @@ class PlivoTTSService:
 
                 "language": "hi",
 
-                "voice_id": "6uWzc4xFj31t4jNJUaED",  # Meera, Hindi
+                "voice_id": "6uWzc4xFj31t4jNJUaED",  # Meera, Hindi #change to meera
 
             },
 
