@@ -67,6 +67,11 @@ class Appointment(Base):
     # Last change to the visit, for staff, e.g. "Moved by patient: was Fri 21 Nov, around 2 PM",
     # "Patient asked to cancel", "Rescheduled by staff: was ..."
     change_note: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
+    # The latest decision on the visit: "cancelled" or "rescheduled", why, and when (UTC).
+    # Only the newest one is kept: a reschedule followed by a cancel shows the cancel.
+    last_action: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    last_action_reason: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    last_action_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     confirmed_by_user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
     confirmed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)

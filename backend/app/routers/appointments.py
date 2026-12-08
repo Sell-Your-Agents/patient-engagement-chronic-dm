@@ -70,6 +70,10 @@ class AppointmentResponse(BaseModel):
     staff_notes: Optional[str]
     # Last change the patient made by phone ("Moved by patient: was ...", "Patient asked to cancel")
     change_note: Optional[str]
+    # Latest staff/patient decision: "cancelled" | "rescheduled", its reason and time (UTC)
+    last_action: Optional[str] = None
+    last_action_reason: Optional[str] = None
+    last_action_at: Optional[datetime] = None
     confirmed_at: Optional[datetime]
     created_at: datetime
     # The call the agent recorded this request on: its summary (the conversation context), when it
@@ -104,6 +108,9 @@ def _out(a: Appointment, call: Optional[CallLog] = None, saved_name: Optional[st
         source=a.source,
         staff_notes=a.staff_notes,
         change_note=a.change_note,
+        last_action=a.last_action,
+        last_action_reason=a.last_action_reason,
+        last_action_at=a.last_action_at,
         confirmed_at=a.confirmed_at,
         created_at=a.created_at,
         call_summary=call.summary if call else None,
@@ -245,6 +252,8 @@ class AppointmentUpdate(BaseModel):
     # Clinic time; set together with doctor_id (or the current doctor)
     start_at: Optional[datetime] = None
     staff_notes: Optional[str] = Field(None, max_length=2000)
+    # Why it was rescheduled or cancelled (saved as the latest decision with the time)
+    reason: Optional[str] = Field(None, max_length=500)
 
 
 @router.patch("/{appointment_id}", response_model=AppointmentResponse)
@@ -284,6 +293,9 @@ async def update_appointment(
         if moved and appointment.start_at:
             if had_visit:
                 appointment.change_note = f"Rescheduled by staff: was {before}"[:300]
+                appointment.last_action = "rescheduled"
+                appointment.last_action_reason = (data.reason or "").strip() or None
+                appointment.last_action_at = datetime.utcnow()
             # Open tasks for this appointment show the new doctor and time
             tasks = await db.execute(
                 select(FollowUp).where(FollowUp.appointment_id == appointment.id, FollowUp.status == FOLLOWUP_PENDING)
@@ -303,6 +315,10 @@ async def update_appointment(
             appointment.confirmed_by_user_id = user.id
             appointment.confirmed_at = datetime.utcnow()
         appointment.status = data.status
+        if data.status == STATUS_CANCELLED:
+            appointment.last_action = "cancelled"
+            appointment.last_action_reason = (data.reason or "").strip() or None
+            appointment.last_action_at = datetime.utcnow()
         if data.status in (STATUS_CONFIRMED, STATUS_CANCELLED):
             await close_appointment_follow_ups(db, appointment.id, user.id)
         elif previous == STATUS_CANCEL_REQUESTED:

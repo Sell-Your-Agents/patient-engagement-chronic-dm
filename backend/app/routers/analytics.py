@@ -51,6 +51,7 @@ async def dashboard(
     ).all()
 
     trend = {today - timedelta(days=offset): {"calls": 0, "requests": 0} for offset in range(days)}
+    hourly = {h: {"calls": 0, "requests": 0} for h in range(24)}  # today only, used when days == 1
     intents: Counter = Counter()
     languages: Counter = Counter()
     calls_today = 0
@@ -74,6 +75,10 @@ async def dashboard(
                 trend[day]["requests"] += 1
         if day == today:
             calls_today += 1
+            hour = _local(created_at).hour
+            hourly[hour]["calls"] += 1
+            if booking_status in ("pending", "confirmed"):
+                hourly[hour]["requests"] += 1
         if intent:
             intents[intent] += 1
         if language:
@@ -86,18 +91,22 @@ async def dashboard(
 
     total_calls = await count(select(func.count(CallLog.id)))
     live_calls = await count(select(func.count(CallLog.id)).where(CallLog.status == "in-progress"))
-    pending_appointments = await count(select(func.count(Appointment.id)).where(Appointment.status == STATUS_PENDING))
-    # Same rule as the Upcoming chip on Appointments: confirmed, visit day today or later
+    # Appointment requests that came in during the period, by their current status
+    pending_appointments = await count(
+        select(func.count(Appointment.id)).where(Appointment.status == STATUS_PENDING, Appointment.created_at >= since_utc)
+    )
     confirmed_upcoming = await count(
-        select(func.count(Appointment.id)).where(
-            Appointment.status == STATUS_CONFIRMED,
-            Appointment.start_at >= _local(now_utc).replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=None),
-        )
+        select(func.count(Appointment.id)).where(Appointment.status == STATUS_CONFIRMED, Appointment.created_at >= since_utc)
     )
     requests_period = await count(select(func.count(Appointment.id)).where(Appointment.created_at >= since_utc))
-    # Counted like the Follow-ups page: one row per call (all tasks from the same call count once)
+    # Open follow-ups raised during the period, counted like the Follow-ups page:
+    # one row per call (all tasks from the same call count once)
     open_rows = (
-        await db.execute(select(FollowUp.id, FollowUp.call_log_id, FollowUp.priority).where(FollowUp.status == FOLLOWUP_PENDING))
+        await db.execute(
+            select(FollowUp.id, FollowUp.call_log_id, FollowUp.priority).where(
+                FollowUp.status == FOLLOWUP_PENDING, FollowUp.created_at >= since_utc
+            )
+        )
     ).all()
     row_key = lambda fid, call_id: f"call-{call_id}" if call_id is not None else f"fu-{fid}"  # noqa: E731
     pending_follow_ups = len({row_key(f, c) for f, c, _ in open_rows})
@@ -143,4 +152,6 @@ async def dashboard(
             {"date": day.isoformat(), "calls": trend[day]["calls"], "requests": trend[day]["requests"]}
             for day in sorted(trend)
         ],
+        # Today's calls by clinic-local hour (0-23)
+        "hourly": [{"hour": h, "calls": v["calls"], "requests": v["requests"]} for h, v in hourly.items()],
     }

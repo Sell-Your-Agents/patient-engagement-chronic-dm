@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { useCallPage, callerName, INTENT_LABELS, LANGUAGE_LABELS, type Call, type CallSearch } from '../hooks/useCalls'
-import { PageHeader, EmptyState, ErrorState, TableSkeleton, Pagination, Avatar, friendlyTime, formatLength } from '../components/ui'
+import { PageHeader, EmptyState, ErrorState, TableSkeleton, Pagination, Avatar, friendlyTime, formatLength, usePageSize } from '../components/ui'
 import { IntentBadge, LanguageBadge, BookingLink } from '../components/clinic'
 import { Icon } from '../components/Icon'
 import { useListState, useOnChange, useScrollMemory } from '../lib/backNav'
 
-const PAGE_SIZE = 20
 const RANGES = [
   { key: 'all', label: 'All time' },
   { key: 'today', label: 'Today' },
@@ -37,6 +36,7 @@ export function CallsPage() {
   const { state: view, set, restored } = useListState('/calls', { page: 1, q: '', intent: '', language: '', booking: '', range: 'all' as Range })
   const { page, q, intent, language, booking, range } = view
   const setPage = (n: number) => set('page', n)
+  const [PAGE_SIZE, setPageSize] = usePageSize('calls')
   const setQ = (v: string) => set('q', v)
   const setIntent = (v: string) => set('intent', v)
   const setLanguage = (v: string) => set('language', v)
@@ -200,7 +200,7 @@ export function CallsPage() {
                   <th>Outcome</th>
                   <th>Booking status</th>
                   <th>Next action</th>
-                  <th>Details</th>
+                  <th className="whitespace-nowrap">Call details</th>
                 </tr>
               </thead>
               <tbody>
@@ -246,7 +246,7 @@ export function CallsPage() {
                         onClick={(e) => e.stopPropagation()}
                         title={c.recording_url ? 'Transcript and recording' : 'Transcript'}
                       >
-                        View
+                        Details
                       </Link>
                     </td>
                   </tr>
@@ -265,6 +265,8 @@ export function CallsPage() {
               from: (page - 1) * PAGE_SIZE + 1,
               to: Math.min(page * PAGE_SIZE, total),
             }}
+            pageSize={PAGE_SIZE}
+            onPageSizeChange={setPageSize}
             noun={`calls ${RANGE_WORDS[range]}${isFetching ? ' · updating…' : ''}`.trim()}
           />
         )}

@@ -169,6 +169,16 @@ h1, h2, h3 { text-wrap: balance; line-height: 1.15; }
 .search input { width: 100%; height: 42px; border: 1px solid var(--line); background: var(--card); border-radius: 10px; padding: 0 60px 0 38px; font-size: 14px; outline: none; transition: border-color 0.15s, box-shadow 0.15s; }
 .search input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 15%, transparent); }
 .search > svg { position: absolute; left: 12px; top: 13px; color: var(--ink-3); }
+/* Search opens from the icon: the box grows out from 42px, then the placeholder and "/" hint fade in */
+.search-open { animation: search-grow 0.28s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.search-open input::placeholder, .search-open > kbd { animation: search-fade 0.3s ease 0.12s both; }
+.search-open > svg { animation: search-spin 0.28s cubic-bezier(0.2, 0.8, 0.2, 1); }
+@keyframes search-grow { from { width: 42px; } to { width: 300px; } }
+@keyframes search-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes search-spin { from { transform: rotate(-90deg) scale(0.8); } to { transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .search-open, .search-open input::placeholder, .search-open > kbd, .search-open > svg { animation: none; }
+}
 .search > kbd { position: absolute; right: 10px; top: 11px; font-family: var(--mono); font-size: 10.5px; color: var(--ink-3); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; background: var(--card-2); }
 .sres { position: absolute; left: 0; right: 0; top: 48px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--lift); overflow: hidden; z-index: 50; }
 .sres button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 12px; text-align: left; }
@@ -668,3 +678,8 @@ table.t th, table.t td { text-align: left !important; }
 .patient-filter b { font-weight: 900; color: var(--ink); }
 .patient-filter button { padding: 2px 10px; border-radius: 99px; font-size: 12px; font-weight: 800; color: var(--accent-ink); background: var(--card); border: 1px solid var(--accent-line); }
 .patient-filter button:hover { border-color: var(--accent); }
+
+/* Follow-ups: the Details cell scrolls inside a fixed height; keep its scrollbar easy to see */
+.details-scroll { scrollbar-width: thin; scrollbar-color: var(--mute) transparent; }
+.details-scroll::-webkit-scrollbar { width: 6px; }
+.details-scroll::-webkit-scrollbar-thumb { background: var(--mute); border-radius: 6px; }

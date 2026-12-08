@@ -32,6 +32,10 @@ export interface Appointment {
   staff_notes: string | null
   /** Last change the patient made by phone, e.g. "Moved by patient: was Fri 21 Nov, around 2 PM" */
   change_note: string | null
+  /** Latest decision on the visit: "cancelled" | "rescheduled", with its reason and time (UTC) */
+  last_action?: string | null
+  last_action_reason?: string | null
+  last_action_at?: string | null
   confirmed_at: string | null
   created_at: string
   /** Summary of the call the agent recorded this on (the conversation context); null until summarised */
@@ -71,7 +75,7 @@ function invalidateAll(qc: ReturnType<typeof useQueryClient>) {
 export function useUpdateAppointment() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: ({ id, ...data }: { id: number; status?: string; doctor_id?: number; start_at?: string; staff_notes?: string }) =>
+    mutationFn: ({ id, ...data }: { id: number; status?: string; doctor_id?: number; start_at?: string; staff_notes?: string; reason?: string }) =>
       apiClient.updateAppointment(id, data) as Promise<Appointment>,
     onSuccess: () => invalidateAll(qc),
   })

@@ -20,11 +20,19 @@ export function todayLabel() {
 function DateTimeLine() {
   const [now, setNow] = useState(() => new Date())
   useEffect(() => {
-    const t = window.setInterval(() => setNow(new Date()), 5000)
-    return () => window.clearInterval(t)
+    // Tick exactly on each new second of the system clock (like a digital watch): 1, 2, 3 … 59, 0 — never skipping or repeating.
+    // Each tick re-aims at the next second boundary, so timer drift never builds up.
+    let t: number
+    const tick = () => {
+      const d = new Date()
+      setNow(d)
+      t = window.setTimeout(tick, 1000 - d.getMilliseconds() + 5)
+    }
+    tick()
+    return () => window.clearTimeout(t)
   }, [])
   const date = now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
-  const time = now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+  const time = now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit' })
   return (
     <div className="date">
       {date} · <span className="tabular-nums">{time}</span>
@@ -36,11 +44,14 @@ export function PageHeader({
   title,
   subtitle,
   actions,
+  tools,
   back,
 }: {
   title: ReactNode
   subtitle?: ReactNode
   actions?: ReactNode
+  /** Extra controls in the top bar, right after search */
+  tools?: ReactNode
   back?: BackTarget
 }) {
   return (
@@ -57,10 +68,7 @@ export function PageHeader({
         </div>
         <div className="tools no-print">
           <GlobalSearch />
-          <ThemeToggle />
-          <button className="ibtn" onClick={openPalette} title="Command palette  Ctrl+K">
-            <Icon name="terminal" className="h-[18px] w-[18px]" />
-          </button>
+          {tools}
           <NotificationBell />
           <UserBadge />
         </div>
@@ -100,6 +108,8 @@ export function ThemeToggle() {
 
 function UserBadge() {
   const { user } = useAuthStore()
+  const { mode, toggleMode } = useThemeStore()
+  const dark = resolvedMode(mode) === 'dark'
   const [open, setOpen] = useState(false)
   return (
     <div className="relative">
@@ -118,6 +128,28 @@ function UserBadge() {
               </div>
             </div>
             <div className="flex flex-col gap-1 p-2">
+              {/* Dark / light mode switch */}
+              <button
+                type="button"
+                role="switch"
+                aria-checked={dark}
+                className="btn !justify-between border-transparent"
+                onClick={toggleMode}
+                title={dark ? 'Switch to light mode' : 'Switch to dark mode'}
+              >
+                <span className="flex items-center gap-2">
+                  <Icon name={dark ? 'moon' : 'sun'} className="h-4 w-4" /> Dark mode
+                </span>
+                <span
+                  className="relative inline-block h-5 w-9 shrink-0 rounded-full transition-colors"
+                  style={{ background: dark ? 'var(--accent)' : 'var(--line)' }}
+                >
+                  <span
+                    className="absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all"
+                    style={{ left: dark ? 18 : 2 }}
+                  />
+                </span>
+              </button>
               <Link to="/settings" className="btn !justify-start border-transparent" onClick={() => setOpen(false)}>
                 <Icon name="settings" className="h-4 w-4" /> Settings
               </Link>
@@ -144,13 +176,21 @@ export function GlobalSearch() {
   const { data: patients } = usePatients()
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(0)
+  // Shown as an icon until clicked (or "/" pressed); folds back when left empty
+  const [expanded, setExpanded] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
-    const focus = () => inputRef.current?.focus()
+    const focus = () => {
+      setExpanded(true)
+      window.setTimeout(() => inputRef.current?.focus(), 0)
+    }
     window.addEventListener('focus-search', focus)
     return () => window.removeEventListener('focus-search', focus)
   }, [])
+  useEffect(() => {
+    if (expanded) inputRef.current?.focus()
+  }, [expanded])
 
   const actions: QuickAction[] = [
     { label: 'Pending appointment requests', hint: 'Confirm requests the agent recorded', icon: 'calendar', tone: 'violet', key: 'B', run: () => navigate({ to: '/appointments' }) },
@@ -173,6 +213,7 @@ export function GlobalSearch() {
   const close = () => {
     setQ('')
     setOpen(false)
+    setExpanded(false)
     inputRef.current?.blur()
   }
   const pick = (i: number) => {
@@ -189,8 +230,15 @@ export function GlobalSearch() {
     }
   }
 
+  if (!expanded)
+    return (
+      <button className="ibtn" onClick={() => setExpanded(true)} title="Search patients (press /)" aria-label="Search patients">
+        <Icon name="search" className="h-[18px] w-[18px]" />
+      </button>
+    )
+
   return (
-    <div className="search">
+    <div className="search search-open">
       <Icon name="search" className="h-4 w-4" />
       <input
         ref={inputRef}
@@ -205,7 +253,12 @@ export function GlobalSearch() {
           setOpen(true)
         }}
         onClick={() => setOpen(true)}
-        onBlur={() => window.setTimeout(() => setOpen(false), 120)}
+        onBlur={() =>
+          window.setTimeout(() => {
+            setOpen(false)
+            if (!inputRef.current?.value.trim()) setExpanded(false)
+          }, 120)
+        }
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown') {
             e.preventDefault()
@@ -652,11 +705,11 @@ export function utcDate(value: string) {
 }
 
 /** "Today, 9:42 AM" / "Fri 6 Nov, 6:10 PM" */
-export function friendlyTime(value: string | null | undefined, utc = false) {
+export function friendlyTime(value: string | null | undefined, utc = false, withSeconds = false) {
   if (!value) return '—'
   const d = utc ? utcDate(value) : new Date(value)
   const now = new Date()
-  const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+  const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', ...(withSeconds ? { second: '2-digit' } : {}) })
   const sameDay = d.toDateString() === now.toDateString()
   const y = new Date(now)
   y.setDate(now.getDate() - 1)
@@ -746,12 +799,43 @@ export function paginate<T>(items: T[], page: number, setPage: (n: number) => vo
   }
 }
 
+/** Rows-per-page choices offered under every table. */
+export const PAGE_SIZE_OPTIONS = [10, 20, 50] as const
+
+/** Rows per page for one table, remembered per table in this browser (falls back to 10). */
+export function usePageSize(table: string, fallback = 10): [number, (n: number) => void] {
+  const key = `page-size:${table}`
+  const [size, setSize] = useState<number>(() => {
+    try {
+      const n = Number(localStorage.getItem(key))
+      if ((PAGE_SIZE_OPTIONS as readonly number[]).includes(n)) return n
+    } catch {
+      /* storage unavailable */
+    }
+    return fallback
+  })
+  const update = (n: number) => {
+    setSize(n)
+    try {
+      localStorage.setItem(key, String(n))
+    } catch {
+      /* not remembered: fine */
+    }
+  }
+  return [size, update]
+}
+
 export function Pagination({
   paged,
   noun = 'items',
+  pageSize,
+  onPageSizeChange,
 }: {
   paged: { page: number; setPage: (n: number) => void; totalPages: number; total: number; from: number; to: number }
   noun?: string
+  /** With onPageSizeChange, shows a Rows-per-page picker before Previous */
+  pageSize?: number
+  onPageSizeChange?: (n: number) => void
 }) {
   const { page, setPage, totalPages, total, from, to } = paged
   if (total === 0) return null
@@ -762,7 +846,27 @@ export function Pagination({
         Showing <b className="text-ink">{from}–{to}</b> of <b className="text-ink">{total}</b> {noun}
       </span>
       {total > 0 && (
-        <span className="flex items-center gap-1.5">
+        <span className="flex flex-wrap items-center gap-1.5">
+          {pageSize !== undefined && onPageSizeChange && (
+            <label className="mr-2 flex items-center gap-1.5">
+              Rows per page
+              <select
+                className="field !h-[30px] !w-auto !py-0 font-bold"
+                value={pageSize}
+                onChange={(e) => {
+                  onPageSizeChange(Number(e.target.value))
+                  setPage(1)
+                }}
+                aria-label="Rows per page"
+              >
+                {PAGE_SIZE_OPTIONS.map((n) => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <button className="btn sm" onClick={() => setPage(page - 1)} disabled={page === 1}>‹ Previous</button>
           {pages.map((n, i) => (
             <span key={n} className="flex items-center gap-1.5">

@@ -238,6 +238,9 @@ async def reschedule_appointment(
         appointment.status = STATUS_CONFIRMED if appointment.confirmed_at else STATUS_PENDING
     now_text = appointment_when(appointment)
     appointment.change_note = f"Moved by patient: was {before}"[:300]
+    appointment.last_action = "rescheduled"
+    appointment.last_action_reason = "Patient moved it on the call"
+    appointment.last_action_at = datetime.utcnow()
     await _sync_follow_ups(db, appointment, doctor)
     await create_follow_up(
         db,

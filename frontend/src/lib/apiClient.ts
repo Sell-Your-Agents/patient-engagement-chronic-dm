@@ -193,12 +193,12 @@ class ApiClient {
     return response.data
   }
 
-  async createPatient(data: { name: string; phone_number: string; preferred_language?: string; gender?: string; notes?: string | null }) {
+  async createPatient(data: { name: string; phone_number: string; preferred_language?: string; gender?: string; age?: number | null; notes?: string | null }) {
     const response = await this.client.post('/patients/', data)
     return response.data
   }
 
-  async updatePatient(id: number, data: { name?: string; phone_number?: string; preferred_language?: string; gender?: string; notes?: string | null }) {
+  async updatePatient(id: number, data: { name?: string; phone_number?: string; preferred_language?: string; gender?: string; age?: number | null; notes?: string | null }) {
     const response = await this.client.patch(`/patients/${id}`, data)
     return response.data
   }

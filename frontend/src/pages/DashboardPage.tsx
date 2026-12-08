@@ -7,56 +7,111 @@ import { PageHeader, Kpi, Panel, Loader, ErrorState, EmptyState, Avatar, formatT
 import { useAppointments } from '../hooks/useAppointments'
 import { AppointmentStatusBadge, IntentBadge, BookingBadge, localISODate } from '../components/clinic'
 
+/** Dashboard time ranges (in days, counted back from today, clinic-local). */
+const RANGES = [
+  { days: 1, label: 'Today' },
+  { days: 7, label: 'Last 7 days' },
+  { days: 30, label: 'Last 30 days' },
+] as const
+type RangeDays = (typeof RANGES)[number]['days']
+const RANGE_KEY = 'dashboard-range'
+
+/** "today" / "the last 7 days", for hints and subtitles. */
+const rangeText = (days: number) => (days === 1 ? 'today' : `the last ${days} days`)
+
+function readRange(): RangeDays {
+  try {
+    const n = Number(localStorage.getItem(RANGE_KEY))
+    if (RANGES.some((r) => r.days === n)) return n as RangeDays
+  } catch {
+    /* storage unavailable: use the default */
+  }
+  return 7
+}
+
 export function DashboardPage() {
-  const { data, isLoading, error, refetch } = useDashboard(7)
+  const [days, setDaysState] = useState<RangeDays>(readRange)
+  const setDays = (d: RangeDays) => {
+    setDaysState(d)
+    try {
+      localStorage.setItem(RANGE_KEY, String(d))
+    } catch {
+      /* not remembered: fine */
+    }
+  }
+  const { data, isLoading, error, refetch } = useDashboard(days)
   const { data: info } = useClinicInfo()
 
   if (isLoading) return <Loader text="Loading dashboard…" variant="dashboard" />
   if (error || !data) return <ErrorState text="Could not load the dashboard" onRetry={() => refetch()} />
 
+  const period = rangeText(data.days)
   const pendingNote =
     info?.appointment_integration === 'none' ? 'No clinic booking system connected: staff confirms every request' : 'Pending until staff confirms'
 
   return (
     <div>
-      <PageHeader title="Dashboard" />
+      <PageHeader
+        title="Dashboard"
+        tools={
+          <select
+            className="field !h-[42px] !w-auto font-bold"
+            value={days}
+            onChange={(e) => setDays(Number(e.target.value) as RangeDays)}
+            aria-label="Dashboard period"
+            title="Period shown on the dashboard (Latest calls always shows the newest calls)"
+          >
+            {RANGES.map((r) => (
+              <option key={r.days} value={r.days}>
+                {r.label}
+              </option>
+            ))}
+          </select>
+        }
+      />
 
       <div className="grid g4 mb-3.5">
         <Kpi
           label="Inquiries"
           value={data.pending_follow_ups}
-          hint={data.urgent_follow_ups ? `${data.urgent_follow_ups} urgent: call now` : 'People to call back'}
+          hint={data.urgent_follow_ups ? `${data.urgent_follow_ups} urgent: call now` : `People to call back · raised ${period}`}
           icon={data.urgent_follow_ups ? 'alert' : 'phoneCall'}
           tone={data.urgent_follow_ups ? 'bad' : 'warn'}
           valueTone={data.urgent_follow_ups ? 'bad' : undefined}
           to="/follow-ups"
         />
-        <Kpi label="Pending appointments" value={data.pending_appointments} hint={pendingNote} icon="calendar" tone="violet" to="/appointments" />
-        <Kpi label="Confirmed appointments" value={data.confirmed_upcoming} hint="Confirmed appointments, today and upcoming" icon="checkCircle" tone="ok" to="/appointments" />
+        <Kpi label="Pending appointments" value={data.pending_appointments} hint={`Requested ${period} · ${pendingNote}`} icon="calendar" tone="violet" to="/appointments" />
+        <Kpi label="Confirmed appointments" value={data.confirmed_upcoming} hint={`Requested ${period} and confirmed by staff`} icon="checkCircle" tone="ok" to="/appointments" />
         <Kpi
           label="Inbound Calls"
-          value={data.calls_today}
-          hint={data.live_calls ? `${data.live_calls} in progress now` : `Today · ${data.calls_period} in the last ${data.days} days`}
+          value={data.days === 1 ? data.calls_today : data.calls_period}
+          hint={
+            data.live_calls
+              ? `${data.live_calls} in progress now`
+              : data.days === 1
+                ? 'Today'
+                : `In ${period} · ${data.calls_today} today`
+          }
           icon="phoneIncoming"
           tone="a"
           to="/calls"
         />
       </div>
 
-      {/* Row 2: today's schedule | calls per day */}
+      {/* Row 2: schedule for the period | calls per day (per hour for today) */}
       <div className="grid g2 mb-3.5">
-        <TodaySchedule />
+        <Schedule days={data.days} />
         <Panel
-          title={`Calls per day · last ${data.days} days`}
+          title={data.days === 1 ? 'Calls per hour · today' : `Calls per day · last ${data.days} days`}
           subtitle={`${data.calls_period} calls · ${data.appointment_requests_period} appointment requests (${data.request_rate}% of calls)`}
         >
           <CallsChart data={data} />
         </Panel>
       </div>
 
-      {/* Row 3: why people called | the last five calls */}
+      {/* Row 3: why people called | the latest ten calls */}
       <div className="grid g2">
-        <Panel title="Patient Inquiries" subtitle={`Why people called · last ${data.days} days`}>
+        <Panel title="Patient Inquiries" subtitle={`Why people called · ${period}`}>
           <ShareBars counts={data.intents} labels={INTENT_LABELS} empty="No calls yet" days={data.days} />
           <div className="mx-4 mb-4 border-t border-line-soft pt-3">
             <div className="lbl mb-2">Languages</div>
@@ -85,29 +140,33 @@ export function DashboardPage() {
   )
 }
 
-/** Today's appointments by time (pending requests with a slot, confirmed and completed); scrolls when long. */
-function TodaySchedule() {
+/** Appointments in the period by time (pending requests with a slot, confirmed and completed); scrolls when long. */
+function Schedule({ days }: { days: number }) {
   const today = new Date()
+  const from = new Date(today)
+  from.setDate(today.getDate() - (days - 1))
   const tomorrow = new Date(today)
   tomorrow.setDate(today.getDate() + 1)
-  const { data, isLoading } = useAppointments({ date_from: localISODate(today), date_to: localISODate(tomorrow) })
+  const { data, isLoading } = useAppointments({ date_from: localISODate(from), date_to: localISODate(tomorrow) })
   const items = (data || [])
     .filter((a) => a.start_at && a.status !== 'cancelled')
     .sort((x, y) => (x.start_at! < y.start_at! ? -1 : 1))
   const doctors = new Set(items.map((a) => a.doctor_id)).size
   const dot: Record<string, string> = { completed: 'var(--ok)', confirmed: 'var(--accent)', pending: 'var(--warn)' }
+  const multiDay = days > 1
+  const dayLabel = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
 
   return (
     <Panel
       className="flex min-w-0 flex-col"
-      title="Today's schedule"
+      title={multiDay ? `Schedule · last ${days} days` : "Today's schedule"}
       subtitle={
         items.length ? (
           <Link to="/appointments" search={{ from: 'dashboard' }} className={LINK} title="Open Appointments">
             {items.length} Appointment{items.length === 1 ? '' : 's'} Scheduled with {doctors} Doctor{doctors === 1 ? '' : 's'}
           </Link>
         ) : (
-          'No appointments today'
+          `No appointments ${rangeText(days)}`
         )
       }
       right={
@@ -117,7 +176,7 @@ function TodaySchedule() {
       }
     >
       {isLoading ? null : items.length === 0 ? (
-        <EmptyState icon="calendar" text="Nothing booked for today yet." />
+        <EmptyState icon="calendar" text={multiDay ? `Nothing booked in ${rangeText(days)}.` : 'Nothing booked for today yet.'} />
       ) : (
         <div className="max-h-[300px] overflow-y-auto px-4 pb-4">
           {items.map((a) => (
@@ -128,7 +187,10 @@ function TodaySchedule() {
               className="group -mx-2 flex gap-3 rounded-md px-2 pt-1 hover:bg-line-soft"
               title="Open this appointment"
             >
-              <span className="w-[72px] shrink-0 pt-0.5 text-right text-[13px] font-bold tabular-nums">{formatTime(a.start_at)}</span>
+              <span className="w-[72px] shrink-0 pt-0.5 text-right text-[13px] font-bold tabular-nums">
+                {multiDay && <span className="block text-[11.5px] font-semibold text-ink-muted">{dayLabel(a.start_at!)}</span>}
+                {formatTime(a.start_at)}
+              </span>
               <div className="relative flex w-3 shrink-0 justify-center">
                 <span className="absolute inset-y-0 w-px bg-line" />
                 <span className="relative mt-1.5 h-2.5 w-2.5 rounded-full" style={{ background: dot[a.status] || 'var(--mute)' }} />
@@ -153,10 +215,10 @@ function TodaySchedule() {
 /** Link styling for dashboard hyperlinks: accent colour, underline on hover. */
 const LINK = 'font-semibold text-[var(--accent)] hover:underline'
 
-/** The last five finished calls; click one to open it, or All for Call Records. */
+/** The last ten finished calls (not tied to the dashboard period); click one to open it, or All for Call Records. */
 function RecentCalls() {
   const navigate = useNavigate()
-  const { data, isLoading } = useCallPage({ page: 1, page_size: 5, finished_only: true })
+  const { data, isLoading } = useCallPage({ page: 1, page_size: 10, finished_only: true })
   const calls = data?.items || []
   return (
     <Panel
@@ -164,7 +226,7 @@ function RecentCalls() {
       title="Latest calls"
       subtitle={
         <Link to="/calls" className={LINK} title="Open Call Records">
-          The most recent calls to the clinic
+          The 10 most recent calls to the clinic
         </Link>
       }
       right={
@@ -176,7 +238,9 @@ function RecentCalls() {
       {isLoading ? null : calls.length === 0 ? (
         <EmptyState icon="phone" text="No calls yet." />
       ) : (
-        <div className="px-2 pb-3">
+        // Out of flow so this panel takes the height of Patient Inquiries next to it; the list scrolls inside
+        <div className="relative min-h-[320px] flex-1">
+        <div className="absolute inset-0 overflow-y-auto px-2 pb-3">
           {calls.map((c) => {
             const name = callerName(c) || 'Unknown caller'
             return (
@@ -203,19 +267,27 @@ function RecentCalls() {
             )
           })}
         </div>
+        </div>
       )}
     </Panel>
   )
 }
 
-/** One series (calls per day) on one axis; the tooltip adds that day's appointment requests. */
+/** One series (calls per day, or per hour for today) on one axis; the tooltip adds appointment requests. */
 function CallsChart({ data }: { data: DashboardData }) {
   const [hover, setHover] = useState<number | null>(null)
-  const max = Math.max(1, ...data.trend.map((d) => d.calls))
-  const ticks = max <= 4 ? Array.from({ length: max + 1 }, (_, i) => i) : [0, Math.round(max / 2), max]
-  const label = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
+  const hourLabel = (h: number) => `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}`
+  const dayLabel = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
   const weekday = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { weekday: 'short' })
-  const active = hover !== null ? data.trend[hover] : null
+  // Bars: one per hour of today, or one per day of the period
+  const bars =
+    data.days === 1 && data.hourly
+      ? data.hourly.map((h) => ({ key: String(h.hour), label: hourLabel(h.hour), long: `Today ${hourLabel(h.hour)}`, calls: h.calls, requests: h.requests }))
+      : data.trend.map((d) => ({ key: d.date, label: dayLabel(d.date), long: `${weekday(d.date)} ${dayLabel(d.date)}`, calls: d.calls, requests: d.requests }))
+  const max = Math.max(1, ...bars.map((d) => d.calls))
+  const ticks = max <= 4 ? Array.from({ length: max + 1 }, (_, i) => i) : [0, Math.round(max / 2), max]
+  const active = hover !== null ? bars[hover] : null
+  const unit = data.days === 1 ? 'an hour' : 'a day'
 
   if (data.calls_period === 0) return <EmptyState icon="phone" text="No calls in this period yet. Try a test call from Call the Agent." />
 
@@ -224,11 +296,11 @@ function CallsChart({ data }: { data: DashboardData }) {
       <div className="mb-2 h-5 text-[12.5px] text-ink-soft" aria-live="polite">
         {active ? (
           <>
-            <b className="text-ink">{weekday(active.date)} {label(active.date)}</b> · {active.calls} call{active.calls === 1 ? '' : 's'} · {active.requests} appointment request
+            <b className="text-ink">{active.long}</b> · {active.calls} call{active.calls === 1 ? '' : 's'} · {active.requests} appointment request
             {active.requests === 1 ? '' : 's'}
           </>
         ) : (
-          'Hover a day for details'
+          `Hover ${unit} for details`
         )}
       </div>
       <div className="relative flex h-[180px] gap-2">
@@ -239,20 +311,20 @@ function CallsChart({ data }: { data: DashboardData }) {
             </span>
           ))}
         </div>
-        <div className="relative flex flex-1 items-end gap-[2px] border-b border-line" role="img" aria-label={`Calls per day for the last ${data.days} days`}>
+        <div className="relative flex flex-1 items-end gap-[2px] border-b border-line" role="img" aria-label={data.days === 1 ? 'Calls per hour today' : `Calls per day for the last ${data.days} days`}>
           {ticks.slice(1).map((t) => (
             <div key={t} className="pointer-events-none absolute inset-x-0 border-t border-dashed border-line-soft" style={{ bottom: `${(t / max) * 100}%` }} />
           ))}
-          {data.trend.map((d, i) => (
+          {bars.map((d, i) => (
             <button
-              key={d.date}
+              key={d.key}
               type="button"
               className="relative flex h-full flex-1 items-end justify-center focus:outline-none"
               onMouseEnter={() => setHover(i)}
               onMouseLeave={() => setHover(null)}
               onFocus={() => setHover(i)}
               onBlur={() => setHover(null)}
-              aria-label={`${label(d.date)}: ${d.calls} calls, ${d.requests} appointment requests`}
+              aria-label={`${d.long}: ${d.calls} calls, ${d.requests} appointment requests`}
             >
               <span
                 className="block w-full max-w-[26px] rounded-t-[4px] transition-opacity"
@@ -268,9 +340,9 @@ function CallsChart({ data }: { data: DashboardData }) {
         </div>
       </div>
       <div className="ml-8 mt-1.5 flex gap-[2px] text-[10.5px] text-ink-muted">
-        {data.trend.map((d, i) => (
-          <span key={d.date} className="flex-1 text-center">
-            {i === 0 || i === data.trend.length - 1 || i === Math.floor(data.trend.length / 2) ? label(d.date) : ''}
+        {bars.map((d, i) => (
+          <span key={d.key} className="flex-1 whitespace-nowrap text-center">
+            {i === 0 || i === bars.length - 1 || i === Math.floor(bars.length / 2) ? d.label : ''}
           </span>
         ))}
       </div>

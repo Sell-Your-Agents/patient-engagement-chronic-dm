@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { PatientFilterChip } from '../components/clinic'
 import {
@@ -11,7 +11,7 @@ import {
   followUpOutcomeTone,
   type FollowUp,
 } from '../hooks/useFollowUps'
-import { PageHeader, Modal, Avatar, EmptyState, ErrorState, TableSkeleton, Pagination, Spinner, paginate, friendlyTime, sentenceCase, plainTime } from '../components/ui'
+import { PageHeader, Modal, Avatar, EmptyState, ErrorState, TableSkeleton, Pagination, Spinner, paginate, friendlyTime, sentenceCase, plainTime, usePageSize } from '../components/ui'
 import { toast, errorText } from '../components/toast'
 import { Icon } from '../components/Icon'
 import { backTarget, useListState, useScrollMemory, type From } from '../lib/backNav'
@@ -48,6 +48,66 @@ function groupByCall(items: FollowUp[]): CallGroup[] {
   })
 }
 
+
+/** One pill per kind of outcome in a call's follow-ups, with how many there are. */
+function outcomeCounts(items: FollowUp[]) {
+  const map = new Map<string, { label: string; tone: string; n: number }>()
+  for (const i of items) {
+    const label = followUpOutcome(i)
+    const hit = map.get(label)
+    if (hit) hit.n += 1
+    else map.set(label, { label, tone: followUpOutcomeTone(i), n: 1 })
+  }
+  return [...map.values()]
+}
+
+/** "3 questions" (or "3 follow-ups" when the kinds are mixed); what to check is described in the details. */
+function itemsSummary(items: FollowUp[]) {
+  const n = items.length
+  const allQuestions = items.every((i) => i.kind === 'unanswered_question')
+  return allQuestions ? `${n} questions` : `${n} follow-ups`
+}
+
+/** Opened under a row: every follow-up from the call, one per line ("Question not answered : <the question>"). */
+function FollowUpDetails({ items }: { items: FollowUp[] }) {
+  const allQuestions = items.every((i) => i.kind === 'unanswered_question')
+  return (
+    <div className="appt-notes p-4">
+      <span className="lbl mb-2 block">
+        Follow-up details · {items.length} {allQuestions ? (items.length === 1 ? 'question' : 'questions') : items.length === 1 ? 'item' : 'items'} to check
+      </span>
+      <ol className="divide-y divide-line-soft">
+        {items.map((i, idx) => {
+          const meta = [
+            i.doctor_requested && `Doctor: ${i.doctor_requested}`,
+            i.preferred_time && `Preferred: ${plainTime(i.preferred_time)}`,
+            i.follow_up_at && `Call back at: ${plainTime(i.follow_up_at)}`,
+            i.completed_at && `Completed ${friendlyTime(i.completed_at, true)}`,
+          ].filter(Boolean)
+          return (
+            <li key={i.id} className="flex gap-3 py-2.5 text-[13.5px] leading-snug">
+              <span className="w-6 shrink-0 pt-0.5 text-right font-bold text-ink-muted">{idx + 1}.</span>
+              <div className="min-w-0 flex-1">
+                <div className="break-words">
+                  <span className={`pill ${followUpOutcomeTone(i)} !whitespace-normal`}>{followUpOutcome(i)}</span>
+                  <b className="mx-1.5 text-ink-muted">:</b>
+                  <b className="text-ink">{sentenceCase(i.reason) || '—'}</b>
+                </div>
+                {meta.length > 0 && <small className="mt-1 block text-ink-muted">{meta.join(' · ')}</small>}
+                {i.staff_notes && (
+                  <small className="mt-0.5 block text-ink-soft">
+                    <b>Remarks:</b> {i.staff_notes}
+                  </small>
+                )}
+              </div>
+            </li>
+          )
+        })}
+      </ol>
+    </div>
+  )
+}
+
 export function FollowUpsPage() {
   // Tab, outcome filter and page: kept while a call or patient is open, so coming back shows the list as it was
   const search = useSearch({ from: '/follow-ups' }) as { patient?: number; from?: From }
@@ -75,8 +135,18 @@ export function FollowUpsPage() {
   const setTab = (v: Tab) => set('tab', v)
   const setKind = (v: string) => set('kind', v)
   const setPage = (v: number) => set('page', v)
+  const [pageSize, setPageSize] = usePageSize('follow-ups')
   const [closing, setClosing] = useState<FollowUp[] | null>(null)
   const [reopening, setReopening] = useState(false)
+  // Rows whose Details are opened (like Appointment details on Appointments)
+  const [expanded, setExpanded] = useState<Set<string>>(new Set())
+  const toggleExpanded = (key: string) =>
+    setExpanded((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
   const { data, isLoading, error, refetch } = useFollowUps()
   const update = useUpdateFollowUp()
   useScrollMemory('/follow-ups', restored, !!data)
@@ -91,7 +161,7 @@ export function FollowUpsPage() {
   const finished = allGroups.filter((g) => g.pending.length === 0)
   const urgent = pending.filter((g) => g.priority === 'urgent').length
   const shown = tab === 'pending' ? pending : tab === 'done' ? finished : allGroups
-  const paged = paginate(shown, page, setPage, 15)
+  const paged = paginate(shown, page, setPage, pageSize)
 
   const reopen = async (items: FollowUp[]) => {
     setReopening(true)
@@ -179,13 +249,14 @@ export function FollowUpsPage() {
           <EmptyState icon="checkCircle" text={patientId ? 'No follow-ups for this patient here.' : tab === 'pending' ? 'Nobody is waiting for a call back.' : 'Nothing here yet.'} />
         ) : (
           <div className="scroll">
-            <table className="t table-fixed w-full min-w-[980px]">
+            <table className="t table-fixed w-full min-w-[1100px]">
               <colgroup>
                 <col style={{ width: '9%' }} />
+                <col style={{ width: '20%' }} />
+                <col style={{ width: '14%' }} />
+                <col style={{ width: '27%' }} />
+                <col style={{ width: '11%' }} />
                 <col style={{ width: '19%' }} />
-                <col style={{ width: '13%' }} />
-                <col style={{ width: '36%' }} />
-                <col style={{ width: '23%' }} />
               </colgroup>
               <thead>
                 <tr>
@@ -193,6 +264,7 @@ export function FollowUpsPage() {
                   <th>Caller name</th>
                   <th>Requested on</th>
                   <th>Details</th>
+                  <th>Caller ID</th>
                   <th>Actions</th>
                 </tr>
               </thead>
@@ -212,7 +284,8 @@ export function FollowUpsPage() {
                   const { name, said } = savedAndHeard(t)
                   const label = name || 'Caller'
                   return (
-                    <tr key={g.key} className="align-top" style={isUrgent ? { background: 'var(--bad-bg)' } : undefined}>
+                    <Fragment key={g.key}>
+                    <tr className="h-[96px] align-middle" style={isUrgent ? { background: 'var(--bad-bg)' } : undefined}>
                       <td>
                         <span className={`pill ${pr.cls}`} style={{ width: 70, justifyContent: 'center' }}>
                           {pr.label}
@@ -244,32 +317,47 @@ export function FollowUpsPage() {
                       </td>
                       <td className="text-[13px]">
                         <span className="block font-bold">{friendlyTime(t.created_at, true)}</span>
-                        {t.call_ref && (
-                          <Link to="/calls/$id" params={{ id: String(t.call_log_id) }} search={{ from: 'follow-ups' }} className="block text-[12px] font-bold text-brand" title="Open the call: transcript and recording">
-                            Call {t.call_ref} →
-                          </Link>
-                        )}
                       </td>
                       <td className="text-[13px] leading-relaxed text-ink-soft">
-                        {/* The whole text: the row grows instead of scrolling inside the cell */}
-                        <div className="break-words">
-                        {g.items.map((i, idx) => (
-                          <div key={i.id} className={idx > 0 ? 'mt-2 border-t border-dashed border-line pt-2' : undefined}>
-                            <span className={`pill ${followUpOutcomeTone(i)} mb-1 !whitespace-normal`}>{followUpOutcome(i)}</span>
-                            <span className="block">
-                            {sentenceCase(i.reason) || '—'}
-                            </span>
-                            {(i.doctor_requested || i.preferred_time) && (
-                              <small className="mt-1 block text-ink-muted">{plainTime([i.doctor_requested, i.preferred_time].filter(Boolean).join(' · '))}</small>
-                            )}
-                            {i.staff_notes && (
-                              <small className="mt-1 block text-ink-muted">
-                                <b>Remarks:</b> {i.staff_notes}
-                              </small>
-                            )}
-                          </div>
-                        ))}
-                        </div>
+                        {g.items.length === 1 ? (
+                          // One item: just its heading; the description is in the details below
+                          <span className={`pill ${followUpOutcomeTone(g.items[0]!)} !whitespace-normal`}>{followUpOutcome(g.items[0]!)}</span>
+                        ) : (
+                          // Several: what kinds and how many; the items themselves are in the details below
+                          <>
+                            <div className="mb-1 flex flex-wrap gap-1">
+                              {outcomeCounts(g.items).map(({ label, tone, n }) => (
+                                <span key={label} className={`pill ${tone} !whitespace-normal`}>
+                                  {label} <b className="ml-1">× {n}</b>
+                                </span>
+                              ))}
+                            </div>
+                            <span className="block font-semibold text-ink">{itemsSummary(g.items)}</span>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          className="mt-1.5 block text-left text-[12px] font-bold text-brand hover:underline"
+                          onClick={() => toggleExpanded(g.key)}
+                          aria-expanded={expanded.has(g.key)}
+                        >
+                          {expanded.has(g.key) ? '▴ Hide follow-up details' : `▾ Follow-up details${g.items.length > 1 ? ` (${g.items.length})` : ''}`}
+                        </button>
+                      </td>
+                      <td>
+                        {t.call_ref && t.call_log_id ? (
+                          <Link
+                            to="/calls/$id"
+                            params={{ id: String(t.call_log_id) }}
+                            search={{ from: 'follow-ups' }}
+                            className="btn sm p whitespace-nowrap"
+                            title="Open the call: transcript and recording"
+                          >
+                            {t.call_ref} →
+                          </Link>
+                        ) : (
+                          <small className="text-ink-muted">—</small>
+                        )}
                       </td>
                       <td>
                         <div className="row-acts">
@@ -315,13 +403,21 @@ export function FollowUpsPage() {
                         </div>
                       </td>
                     </tr>
+                    {expanded.has(g.key) && (
+                      <tr className="appt-notes-row">
+                        <td colSpan={6}>
+                          <FollowUpDetails items={g.items} />
+                        </td>
+                      </tr>
+                    )}
+                    </Fragment>
                   )
                 })}
               </tbody>
             </table>
           </div>
         )}
-        {!isLoading && <Pagination paged={paged} noun="follow-ups" />}
+        {!isLoading && <Pagination paged={paged} noun="follow-ups" pageSize={pageSize} onPageSizeChange={setPageSize} />}
       </div>
 
       {closing && <CloseModal tasks={closing} onClose={() => setClosing(null)} />}

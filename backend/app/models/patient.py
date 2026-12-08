@@ -6,7 +6,7 @@ every call, appointment request and follow-up for one phone number in one place.
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import DateTime, String, Text
+from sqlalchemy import DateTime, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -24,6 +24,8 @@ class Patient(Base):
     preferred_language: Mapped[str] = mapped_column(String(5), default="en")
     # male | female, from an appointment booked on a call for this person (null when not known)
     gender: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
+    # Age in years, entered by staff (null when not known)
+    age: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

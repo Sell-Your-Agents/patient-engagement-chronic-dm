@@ -22,6 +22,8 @@ export interface DashboardData {
   intents: Record<string, number>
   languages: Record<string, number>
   trend: { date: string; calls: number; requests: number }[]
+  /** Today's calls by clinic-local hour (0-23) */
+  hourly: { hour: number; calls: number; requests: number }[]
   /** About the AI agent over the period */
   agent: {
     conversations: number
@@ -39,5 +41,6 @@ export function useDashboard(days = 14) {
     queryKey: ['dashboard', days],
     queryFn: async () => (await apiClient.getDashboard(days)) as DashboardData,
     refetchInterval: 20000,
+    placeholderData: (prev) => prev, // keep the old numbers on screen while a new range loads
   })
 }

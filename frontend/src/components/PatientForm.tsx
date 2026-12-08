@@ -24,18 +24,28 @@ export function PatientFormModal({ open, onClose, patient, onSaved }: { open: bo
   const [phone, setPhone] = useState(patient?.phone_number || '')
   const [lang, setLang] = useState(patient?.preferred_language || 'en')
   const [gender, setGender] = useState(patient?.gender || '')
+  const [age, setAge] = useState(patient?.age != null ? String(patient.age) : '')
   const [notes, setNotes] = useState(patient?.notes || '')
   const [error, setError] = useState<string | null>(null)
 
   const busy = create.isPending || update.isPending
   const phoneOk = /^\+?[0-9 ()-]{7,20}$/.test(phone.trim())
-  const valid = name.trim() && phoneOk
+  // Empty = not known
+  const ageOk = age.trim() === '' || (/^\d{1,3}$/.test(age.trim()) && Number(age) <= 130)
+  const valid = name.trim() && phoneOk && ageOk
 
   const save = (e: React.FormEvent) => {
     e.preventDefault()
     if (!valid) return
     setError(null)
-    const data = { name: name.trim(), phone_number: phone.trim(), preferred_language: lang, gender, notes: notes.trim() || null }
+    const data = {
+      name: name.trim(),
+      phone_number: phone.trim(),
+      preferred_language: lang,
+      gender,
+      age: age.trim() === '' ? null : Number(age),
+      notes: notes.trim() || null,
+    }
     const done = {
       onSuccess: (p: Patient) => {
         toast.success(editing ? 'Patient updated' : 'Patient added', data.name)
@@ -80,6 +90,11 @@ export function PatientFormModal({ open, onClose, patient, onSaved }: { open: bo
                 </option>
               ))}
             </select>
+          </label>
+          <label>
+            <span className="lbl mb-1.5 block">Age (years)</span>
+            <input className="field" type="number" inputMode="numeric" min={0} max={130} value={age} onChange={(e) => setAge(e.target.value)} placeholder="Not known" />
+            {!ageOk && <small className="mt-1 block text-[11.5px] text-bad">Enter an age from 0 to 130.</small>}
           </label>
         </div>
         <label className="block">

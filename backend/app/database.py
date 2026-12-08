@@ -69,9 +69,14 @@ _NEW_COLUMNS = {
         "patient_gender": "VARCHAR(10)",
         "patient_relation": "VARCHAR(30)",
         "gender_source": "VARCHAR(20)",
+        "last_action": "VARCHAR(20)",
+        "last_action_reason": "VARCHAR(500)",
+        # TIMESTAMP works on both PostgreSQL and SQLite (PostgreSQL has no DATETIME type)
+        "last_action_at": "TIMESTAMP",
     },
     "patients": {
         "gender": "VARCHAR(10)",
+        "age": "INTEGER",
     },
     "follow_ups": {
         "priority": "VARCHAR(10) DEFAULT 'normal'",

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { usePatients } from '../hooks/usePatients'
 import { INTENT_LABELS, LANGUAGE_LABELS } from '../hooks/useCalls'
-import { PageHeader, Avatar, EmptyState, ErrorState, TableSkeleton, Pagination, paginate, friendlyTime, formatDate, utcDate } from '../components/ui'
+import { PageHeader, Avatar, EmptyState, ErrorState, TableSkeleton, Pagination, paginate, friendlyTime, formatDate, utcDate, usePageSize } from '../components/ui'
 import { PatientFormModal } from '../components/PatientForm'
 import { Icon } from '../components/Icon'
 import { useListState, useScrollMemory } from '../lib/backNav'
@@ -14,6 +14,7 @@ export function PatientListPage() {
   const { q, page } = view
   const setQ = (v: string) => set('q', v)
   const setPage = (v: number) => set('page', v)
+  const [pageSize, setPageSize] = usePageSize('patients')
   const [term, setTerm] = useState(q.trim())
   const lastQ = useRef(q)
   const [adding, setAdding] = useState(false)
@@ -31,7 +32,7 @@ export function PatientListPage() {
   const { data, isLoading, error, refetch } = usePatients(term)
   useScrollMemory('/patients', restored, !!data)
   const list = data || []
-  const paged = paginate(list, page, setPage, 20)
+  const paged = paginate(list, page, setPage, pageSize)
 
   return (
     <div>
@@ -63,6 +64,8 @@ export function PatientListPage() {
               <thead>
                 <tr>
                   <th>Patient</th>
+                  <th>Gender</th>
+                  <th>Age</th>
                   <th>Language</th>
                   <th>Calls</th>
                   <th>Last call</th>
@@ -84,6 +87,8 @@ export function PatientListPage() {
                         </div>
                       </div>
                     </td>
+                    <td>{p.gender === 'male' ? 'Male' : p.gender === 'female' ? 'Female' : '—'}</td>
+                    <td>{p.age != null ? p.age : '—'}</td>
                     <td>{LANGUAGE_LABELS[p.preferred_language] || p.preferred_language}</td>
                     <td className="font-bold">{p.call_count}</td>
                     <td className="whitespace-nowrap">
@@ -103,7 +108,7 @@ export function PatientListPage() {
             </table>
           </div>
         )}
-        {!isLoading && <Pagination paged={paged} noun="patients" />}
+        {!isLoading && <Pagination paged={paged} noun="patients" pageSize={pageSize} onPageSizeChange={setPageSize} />}
       </div>
 
       {adding && <PatientFormModal open onClose={() => setAdding(false)} onSaved={(p) => navigate({ to: '/patients/$id', params: { id: String(p.id) } })} />}

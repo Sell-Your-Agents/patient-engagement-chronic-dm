@@ -14,6 +14,7 @@ import {
   friendlyTime,
   sentenceCase,
   plainTime,
+  usePageSize,
 } from '../components/ui'
 import { AppointmentStatusBadge, PatientFilterChip, appointmentList, WEEKDAYS, hoursLabel, localISODate, mondayIndex } from '../components/clinic'
 import { toast, errorText } from '../components/toast'
@@ -23,7 +24,6 @@ import { backTarget, useListState, useOnChange, useScrollMemory, type From } fro
 import { LANGUAGE_LABELS } from '../hooks/useCalls'
 
 type Tab = 'all' | 'pending' | 'cancel' | 'upcoming' | 'past' | 'cancelled'
-const PAGE_SIZE = 15
 
 /** "Mon – Sat" for a run of days, otherwise "Mon, Wed, Fri". */
 function daysLabel(days: number[]) {
@@ -102,6 +102,7 @@ export function AppointmentsPage() {
   const setDoctorId = (v: string) => set('doctorId', v)
   const setQ = (v: string) => set('q', v)
   const setPage = (v: number) => set('page', v)
+  const [PAGE_SIZE, setPageSize] = usePageSize('appointments')
   const setExpanded = (v: number | null) => set('expanded', v)
   // A doctor link wins over a remembered doctor
   useEffect(() => {
@@ -253,13 +254,14 @@ export function AppointmentsPage() {
         ) : (
           <div className="scroll">
             {/* Each row is short; click it to open the appointment notes underneath */}
-            <table className="t table-fixed w-full min-w-[880px]">
+            <table className="t table-fixed w-full min-w-[1000px]">
               <colgroup>
+                <col style={{ width: '18%' }} />
+                <col style={{ width: '17%' }} />
                 <col style={{ width: '19%' }} />
-                <col style={{ width: '19%' }} />
-                <col style={{ width: '22%' }} />
-                <col style={{ width: '14%' }} />
-                <col style={{ width: '26%' }} />
+                <col style={{ width: '12%' }} />
+                <col style={{ width: '10%' }} />
+                <col style={{ width: '24%' }} />
               </colgroup>
               <thead>
                 <tr>
@@ -267,6 +269,7 @@ export function AppointmentsPage() {
                   <th>Visiting Date</th>
                   <th>Purpose of visit</th>
                   <th>Status</th>
+                  <th>Caller ID</th>
                   <th>Actions</th>
                 </tr>
               </thead>
@@ -291,20 +294,6 @@ export function AppointmentsPage() {
                           <b className={`person-name ${label.length > 22 ? 'long' : ''}`}>{label}</b>
                           {said && <span className="said-as">Name said on the call: {said}</span>}
                           <small className="block whitespace-nowrap text-ink-soft">{a.phone_number || 'No number'}</small>
-                          {a.call_log_id && (
-                            <Link
-                              to="/calls/$id"
-                              params={{ id: String(a.call_log_id) }}
-                              search={{ from: 'appointments' }}
-                              onClick={(e) => e.stopPropagation()}
-                              className="call-chip mt-1.5"
-                              title="Open this call: transcript and recording"
-                            >
-                              <Icon name="phone" className="h-3 w-3" />
-                              {a.call_ref}
-                              {a.call_at ? ` · ${friendlyTime(a.call_at, true)}` : ''}
-                            </Link>
-                          )}
                         </td>
                         <td>
                           {a.start_at ? <b className="block">{visitLabel(a.start_at)}</b> : <span className="block text-ink-muted">Day not set yet</span>}
@@ -322,9 +311,21 @@ export function AppointmentsPage() {
                         </td>
                         <td className="overflow-hidden">
                           <AppointmentStatusBadge status={a.status} />
-                          <small className="mt-1 block text-ink-muted">
-                            {a.source === 'agent' ? 'AI agent' : 'Clinic staff'} · {friendlyTime(a.created_at, true)}
-                          </small>
+                        </td>
+                        <td onClick={(e) => e.stopPropagation()}>
+                          {a.call_ref && a.call_log_id ? (
+                            <Link
+                              to="/calls/$id"
+                              params={{ id: String(a.call_log_id) }}
+                              search={{ from: 'appointments' }}
+                              className="btn sm p whitespace-nowrap"
+                              title="Open the call: transcript and recording"
+                            >
+                              {a.call_ref} →
+                            </Link>
+                          ) : (
+                            <small className="text-ink-muted">—</small>
+                          )}
                         </td>
                         <td onClick={(e) => e.stopPropagation()}>
                           <RowActions
@@ -340,7 +341,7 @@ export function AppointmentsPage() {
                       </tr>
                       {isOpen && (
                         <tr className="appt-notes-row">
-                          <td colSpan={5}>
+                          <td colSpan={6}>
                             <AppointmentNotes a={a} doctorHours={doc ? availabilityLabel(doc) : null} />
                           </td>
                         </tr>
@@ -352,7 +353,7 @@ export function AppointmentsPage() {
             </table>
           </div>
         )}
-        {!isLoading && <Pagination paged={paged} noun="appointments" />}
+        {!isLoading && <Pagination paged={paged} noun="appointments" pageSize={PAGE_SIZE} onPageSizeChange={setPageSize} />}
       </div>
 
       {confirming && <ConfirmModal appointment={confirming} doctors={doctors || []} mode="confirm" onClose={() => setConfirming(null)} />}
@@ -403,10 +404,8 @@ export function AppointmentsPage() {
             title={cancelReason.trim().length < 3 ? 'Add a reason first' : undefined}
             onClick={() => {
               if (!cancelling) return
-              const line = `Cancelled: ${cancelReason.trim()}`
-              const staff_notes = cancelling.staff_notes ? `${cancelling.staff_notes}\n${line}` : line
               update.mutate(
-                { id: cancelling.id, status: 'cancelled', staff_notes },
+                { id: cancelling.id, status: 'cancelled', reason: cancelReason.trim() },
                 { ...done('Appointment cancelled', savedAndHeard(cancelling).name || ''), onSettled: () => setCancelling(null) },
               )
             }}
@@ -466,6 +465,28 @@ function RowActions({ a, onConfirm, onReschedule, onCancel, onVisited, onKeep, b
   )
 }
 
+/**
+ * Only the latest decision: "Cancelled: Duplicate booking" or "Rescheduled: Doctor on leave" (its date and time
+ * show on the next line). A reschedule followed by a cancel shows just the cancel. Older appointments (saved
+ * before the decision was kept) fall back to the last line of the staff notes.
+ */
+function lastDecision(a: Appointment): string | null {
+  if (a.last_action) {
+    const what = a.last_action === 'cancelled' ? 'Cancelled' : 'Rescheduled'
+    return a.last_action_reason ? `${what}: ${a.last_action_reason}` : what
+  }
+  const lines = (a.staff_notes || '').split('\n').map((l) => l.trim()).filter(Boolean)
+  return lines.length ? lines[lines.length - 1]! : null
+}
+
+/** The real date of the decision (never "Today"): "Thu 3 Dec 2026, 10:15:56 PM" (saved in UTC, shown in local time). */
+function decisionTime(value: string): string {
+  const d = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(value) ? value : `${value}Z`)
+  const date = d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }).replace(',', '')
+  const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit' })
+  return `${date}, ${time}`
+}
+
 /** What opens under a row: the details with the call button beside them, then the full story of the call across the whole width. */
 function AppointmentNotes({ a, doctorHours }: { a: Appointment; doctorHours: string | null }) {
   const { name, said } = savedAndHeard(a)
@@ -480,8 +501,9 @@ function AppointmentNotes({ a, doctorHours }: { a: Appointment; doctorHours: str
     ['Asked for', plainTime(a.preferred_time)],
     ['Reason', a.reason ? sentenceCase(a.reason) : null],
     ['Language', a.call_language ? LANGUAGE_LABELS[a.call_language] || a.call_language : null],
-    ['Last change', plainTime(a.change_note)],
-    ['Staff notes', a.staff_notes],
+    ['Staff notes', lastDecision(a)],
+    // When that decision was made, on its own line: "Cancelled on" / "Rescheduled on"
+    [a.last_action === 'cancelled' ? 'Cancelled on' : 'Rescheduled on', a.last_action && a.last_action_at ? decisionTime(a.last_action_at) : null],
   ]
 
   return (
@@ -582,19 +604,24 @@ function ConfirmModal({ appointment: a, doctors, mode, onClose }: { appointment:
   const [doctorId, setDoctorId] = useState<number | null>(a.doctor_id)
   const [visit, setVisit] = useState((a.start_at || '').slice(0, 16))
   const [notes, setNotes] = useState(a.staff_notes || '')
+  const [reason, setReason] = useState('')
   const [err, setErr] = useState<string | null>(null)
   const rescheduling = mode === 'reschedule'
   // The visit the agent already saved is kept as it is (it was checked when it was recorded)
   const unchanged = doctorId === a.doctor_id && visit === (a.start_at || '').slice(0, 16) && !!a.start_at
   // Rescheduling needs an actual change; confirming may keep the saved visit
-  const valid = !!doctorId && (rescheduling ? !unchanged && visitOk(doctors, doctorId, visit) : unchanged || visitOk(doctors, doctorId, visit))
+  const valid =
+    !!doctorId &&
+    (rescheduling ? !unchanged && visitOk(doctors, doctorId, visit) && reason.trim().length >= 3 : unchanged || visitOk(doctors, doctorId, visit))
   const status = rescheduling ? (a.status === 'cancel_requested' ? (a.confirmed_at ? 'confirmed' : 'pending') : undefined) : 'confirmed'
 
   const save = () => {
     if (!valid) return
     setErr(null)
     update.mutate(
-      { id: a.id, doctor_id: doctorId!, start_at: visit, staff_notes: notes, ...(status ? { status } : {}) },
+      rescheduling
+        ? { id: a.id, doctor_id: doctorId!, start_at: visit, reason: reason.trim(), ...(status ? { status } : {}) }
+        : { id: a.id, doctor_id: doctorId!, start_at: visit, staff_notes: notes, ...(status ? { status } : {}) },
       {
         onSuccess: () => {
           toast.success(rescheduling ? 'Appointment rescheduled' : 'Appointment confirmed', savedAndHeard(a).name || '')
@@ -627,10 +654,24 @@ function ConfirmModal({ appointment: a, doctors, mode, onClose }: { appointment:
         {a.change_note && <p className="warnbox !text-[13px]">{a.change_note}</p>}
         {!rescheduling && <p className="text-[13px] text-ink">Call the patient first and agree the doctor, day and rough time. Confirm only what they agreed to.</p>}
         <VisitPicker doctors={doctors} doctorId={doctorId} setDoctorId={setDoctorId} visit={visit} setVisit={setVisit} />
-        <label className="block">
-          <span className="lbl mb-1.5 block">Staff notes (optional)</span>
-          <textarea className="field !h-20 py-2" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. Spoke to Ravi, prefers evening" />
-        </label>
+        {rescheduling ? (
+          <label className="block">
+            <span className="lbl mb-1.5 block">Reason for rescheduling</span>
+            <textarea
+              className="field !h-20 py-2"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              maxLength={500}
+              placeholder="e.g. Doctor on leave that day / Patient asked for an evening slot"
+            />
+            {reason.trim().length < 3 && <small className="mt-1 block text-ink-muted">Write a short reason so the team knows why it moved.</small>}
+          </label>
+        ) : (
+          <label className="block">
+            <span className="lbl mb-1.5 block">Staff notes (optional)</span>
+            <textarea className="field !h-20 py-2" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. Spoke to Ravi, prefers evening" />
+          </label>
+        )}
         {err && <p className="alertbox !text-[13px]">{err}</p>}
         <div className="flex justify-end gap-2">
           <button className="btn" onClick={onClose}>
