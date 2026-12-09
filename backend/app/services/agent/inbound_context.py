@@ -24,6 +24,8 @@ from app.prompts.inbound_prompts import (
     CONTACT_RULE_KNOWN,
     CONTACT_RULE_UNKNOWN,
     GREETING_KNOWN,
+    EMERGENCY_RULE_NO_TRANSFER,
+    EMERGENCY_RULE_TRANSFER,
     HUMAN_RULE_REQUEST,
     HUMAN_RULE_TRANSFER,
     NO_PREVIOUS_CALLS_BLOCK,
@@ -243,6 +245,8 @@ async def build_inbound_context(db: AsyncSession, call: CallLog, patient: Option
         booking_rule=BOOKING_RULE_PENDING,
         callback_hours=callback_hours,
         human_rule=HUMAN_RULE_TRANSFER if can_transfer(call.call_sid) else HUMAN_RULE_REQUEST.format(callback_hours=callback_hours),
+        emergency_rule=EMERGENCY_RULE_TRANSFER if can_transfer(call.call_sid)
+        else EMERGENCY_RULE_NO_TRANSFER.format(emergency_number=settings.emergency_number),
         doctor_blocks=await _doctor_blocks(db),
         knowledge_blocks=await _knowledge_blocks(db),
     )

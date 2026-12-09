@@ -17,7 +17,7 @@ from app.models.callback_schedule import FollowUp
 from app.models.patient import Patient
 from app.models.user import User
 from app.services.voice.call_recorder import recording_path
-from app.services.voice.telephony import fetch_twilio_recording, is_twilio_recording_url
+from app.services.voice.telephony import fetch_provider_recording, is_provider_recording_url
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/calls", tags=["calls"])
@@ -222,16 +222,16 @@ async def get_call(call_log_id: int, db: AsyncSession = Depends(get_db), _: User
 async def call_recording(call_log_id: int, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)):
     """The call's recording, for signed-in clinic staff only.
 
-    Twilio-recorded calls: fetched from Twilio with the account login (MP3).
+    Twilio / Plivo recorded calls: fetched from the provider with the account login (MP3).
     Browser practice calls: the WAV file our server recorded.
     """
     call = await db.get(CallLog, call_log_id)
-    if call and is_twilio_recording_url(call.recording_url):
+    if call and is_provider_recording_url(call.recording_url):
         try:
-            audio = await fetch_twilio_recording(call.recording_url)
+            audio = await fetch_provider_recording(call.recording_url)
         except Exception as exc:
-            logger.error(f"Could not fetch the Twilio recording of call #{call_log_id}: {exc}")
-            raise HTTPException(status_code=502, detail="Could not load the recording from Twilio")
+            logger.error(f"Could not fetch the provider recording of call #{call_log_id}: {exc}")
+            raise HTTPException(status_code=502, detail="Could not load the recording from the phone provider")
         return Response(
             content=audio,
             media_type="audio/mpeg",

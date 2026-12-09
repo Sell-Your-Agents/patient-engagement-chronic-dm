@@ -300,7 +300,7 @@ function ListenAndRead({ call }: { call: CallDetail }) {
   const [speed, setSpeed] = useState(1);
   const [now, setNow] = useState(0);
   const [playing, setPlaying] = useState(false);
-  // Twilio recordings come as MP3, our own server's as WAV
+  // Plivo / Twilio recordings come as MP3, our own server's as WAV
   const [ext, setExt] = useState("wav");
   const [length, setLength] = useState(0);
   // True after the user scrolls the transcript by hand while it plays: stop following the audio

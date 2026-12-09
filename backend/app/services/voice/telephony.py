@@ -1,4 +1,12 @@
-"""Twilio REST actions on a live call: start recording, and transfer to the clinic front desk.
+"""Actions on a live phone call: start recording, transfer to the clinic front desk, hang up.
+
+The public functions here work for both phone providers; each call is routed by its id:
+  - Plivo CallUUID (a UUID, e.g. 4f2c...-...)  -> services/voice/plivo_telephony.py
+  - Twilio CallSid (CA + 32 hex characters)    -> the Twilio code in this file
+  - SIM...                                      -> browser test call: no provider, nothing to do
+The twilio package is imported only when a Twilio call needs it, so a Plivo-only setup runs without it.
+
+Twilio flow below (Plivo's is the same, see plivo_telephony.py):
 
 Transfer, step by step (a caller asked to talk to a person):
   1. Maya says "Please hold, I'm connecting you to our clinic team."
@@ -15,14 +23,13 @@ import asyncio
 import audioop
 import io
 import logging
+import re
 import wave
 from typing import Dict, Optional
 from urllib.parse import urlencode
 
-from twilio.rest import Client
-from twilio.twiml.voice_response import Dial, VoiceResponse
-
 from app.config import get_settings
+from app.services.voice import plivo_telephony
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -36,8 +43,39 @@ BUSY_MESSAGES = {
     "hi": "माफ़ कीजिए, अभी हमारे सभी स्टाफ़ व्यस्त हैं। हमने आपकी जानकारी आगे भेज दी है, हमारी क्लिनिक टीम जल्द ही आपको कॉल करेगी। कॉल करने के लिए धन्यवाद।",
     "te": "సారీ, ఇప్పుడు మా స్టాఫ్ అందరూ బిజీగా ఉన్నారు. మీ వివరాలు పంపించాము, మా క్లినిక్ టీమ్ త్వరలో మీకు కాల్ చేస్తారు. కాల్ చేసినందుకు థాంక్యూ.",
 }
+# Emergency transfer that nobody picked up: send the caller to the emergency number ({number}, spaced out)
+EMERGENCY_BUSY_MESSAGES = {
+    "en": "Sorry, our reception team could not pick up right now. If this is a medical emergency, please hang up and "
+          "call {number} immediately. Again, {number}. Our clinic team has your details and will call you back as soon as possible.",
+    "hi": "माफ़ कीजिए, अभी हमारी रिसेप्शन टीम फ़ोन नहीं उठा पाई। अगर यह मेडिकल इमरजेंसी है, तो कृपया फ़ोन रखकर तुरंत "
+          "{number} पर कॉल करें। फिर से, {number}। हमारी क्लिनिक टीम के पास आपकी जानकारी है, वे जल्द से जल्द आपको कॉल करेंगे।",
+    "te": "సారీ, ఇప్పుడు మా రిసెప్షన్ టీమ్ ఫోన్ ఎత్తలేకపోయారు. ఇది మెడికల్ ఎమర్జెన్సీ అయితే, దయచేసి ఫోన్ పెట్టేసి వెంటనే "
+          "{number} కి కాల్ చేయండి. మళ్ళీ, {number}. మా క్లినిక్ టీమ్ దగ్గర మీ వివరాలు ఉన్నాయి, వీలైనంత త్వరగా మీకు కాల్ చేస్తారు.",
+}
 LANGUAGE_DIGITS = {"te": "1", "hi": "2", "en": "3"}
 _busy_audio_cache: Dict[str, bytes] = {}
+
+
+def spaced_digits(number: str) -> str:
+    """'9674675335' -> '9 6 7 4 6 7 5 3 3 5', so the voice reads a phone number digit by digit."""
+    return " ".join(re.sub(r"\D", "", number or ""))
+
+
+def busy_message(language: str, emergency: bool = False) -> str:
+    language = language if language in BUSY_MESSAGES else "en"
+    if emergency:
+        return EMERGENCY_BUSY_MESSAGES[language].format(number=spaced_digits(settings.emergency_number))
+    return BUSY_MESSAGES[language]
+
+
+_TWILIO_SID = re.compile(r"CA[0-9a-fA-F]{32}")
+
+
+def provider_of(call_sid: Optional[str]) -> Optional[str]:
+    """'twilio', 'plivo', or None for a browser test call."""
+    if not call_sid or call_sid.startswith(SIM_SID_PREFIX):
+        return None
+    return "twilio" if _TWILIO_SID.fullmatch(call_sid) else "plivo"
 
 
 def twilio_configured() -> bool:
@@ -45,15 +83,28 @@ def twilio_configured() -> bool:
 
 
 def is_twilio_call(call_sid: Optional[str]) -> bool:
-    return bool(call_sid) and not call_sid.startswith(SIM_SID_PREFIX) and twilio_configured()
+    return provider_of(call_sid) == "twilio" and twilio_configured()
+
+
+def is_plivo_call(call_sid: Optional[str]) -> bool:
+    return provider_of(call_sid) == "plivo" and plivo_telephony.configured()
+
+
+def is_phone_call(call_sid: Optional[str]) -> bool:
+    """A real phone call the provider can record / transfer (not a browser test call)."""
+    return is_twilio_call(call_sid) or is_plivo_call(call_sid)
 
 
 def can_transfer(call_sid: Optional[str]) -> bool:
-    """A live transfer needs a front-desk number, a Twilio number to call from, and a real Twilio call."""
+    """A live transfer needs a front-desk number, a clinic number to call from, and a real phone call."""
+    if is_plivo_call(call_sid):
+        return plivo_telephony.can_transfer()
     return bool(settings.human_transfer_number and settings.twilio_phone_number) and is_twilio_call(call_sid)
 
 
-def _client() -> Client:
+def _client():
+    from twilio.rest import Client
+
     return Client(settings.twilio_account_sid, settings.twilio_auth_token)
 
 
@@ -67,8 +118,10 @@ async def start_call_recording(call_sid: Optional[str], call_id: int) -> bool:
 
     Twilio records the whole phone call, so a transfer is recorded too (caller and staff talking).
     When the recording is ready, Twilio posts its link to /twilio/clinic/recording, which saves it
-    on the call record.
+    on the call record. Plivo calls: see plivo_telephony.start_call_recording.
     """
+    if is_plivo_call(call_sid):
+        return await plivo_telephony.start_call_recording(call_sid, call_id)
     if not is_twilio_call(call_sid):
         return False
     try:
@@ -89,6 +142,23 @@ def is_twilio_recording_url(url: Optional[str]) -> bool:
     return bool(url) and url.startswith("https://api.twilio.com/")
 
 
+def is_provider_recording_url(url: Optional[str]) -> bool:
+    """A recording kept by Twilio or Plivo (fetched with the account login), not a file on our server."""
+    return is_twilio_recording_url(url) or plivo_telephony.is_recording_url(url)
+
+
+async def fetch_provider_recording(url: str) -> bytes:
+    if plivo_telephony.is_recording_url(url):
+        return await plivo_telephony.fetch_recording(url)
+    return await fetch_twilio_recording(url)
+
+
+async def hangup_call(call_sid: Optional[str]) -> None:
+    """Make sure a Plivo call ends when the agent's stream ends (Twilio ends it by itself)."""
+    if is_plivo_call(call_sid):
+        await plivo_telephony.hangup_call(call_sid)
+
+
 async def fetch_twilio_recording(url: str) -> bytes:
     """Download a recording from Twilio as MP3 (Twilio recording links need the account login)."""
     import httpx
@@ -103,18 +173,39 @@ def _room(call_sid: str) -> str:
     return f"clinic-transfer-{call_sid}"
 
 
-async def transfer_call(call_sid: str, follow_up_id: int, language: str, caller_name: Optional[str], reason: Optional[str]) -> bool:
-    """Put the caller on hold music and ring the front desk. False if the transfer could not start."""
+def staff_whisper(caller_name: Optional[str], reason: Optional[str], emergency: bool = False) -> str:
+    """What the front desk hears when they pick up, before they join the caller."""
+    if emergency:
+        reason = re.sub(r"^emergency:\s*", "", reason or "", flags=re.I) or None
+        whisper = f"Emergency call from the clinic A I line. {caller_name or 'The caller'} reported an emergency"
+        whisper += f": {reason}." if reason else "."
+        return whisper + " Please help them right away. Connecting you now."
+    whisper = f"Call from the clinic A I line. {caller_name or 'A caller'} would like to speak to someone"
+    whisper += f", about {reason}." if reason else "."
+    return whisper + " Connecting you now."
+
+
+async def transfer_call(
+    call_sid: str, follow_up_id: int, language: str, caller_name: Optional[str], reason: Optional[str],
+    emergency: bool = False,
+) -> bool:
+    """Put the caller on hold music and ring the front desk. False if the transfer could not start.
+
+    emergency: the caller reported an emergency; staff hear that first, and if nobody picks up the
+    caller is told to call the emergency number (the routes read it from the follow-up's kind).
+    """
     if not can_transfer(call_sid):
         return False
     language = language if language in BUSY_MESSAGES else "en"
+    if is_plivo_call(call_sid):
+        return await plivo_telephony.transfer_call(call_sid, follow_up_id, language)
+    from twilio.twiml.voice_response import Dial, VoiceResponse
+
     client = _client()
 
     # What staff hear when they pick up, before joining the caller
     staff = VoiceResponse()
-    whisper = f"Call from the clinic A I line. {caller_name or 'A caller'} would like to speak to someone"
-    whisper += f", about {reason}." if reason else "."
-    staff.say(whisper + " Connecting you now.", voice="Polly.Aditi", language="en-IN")
+    staff.say(staff_whisper(caller_name, reason, emergency), voice="Polly.Aditi", language="en-IN")
     staff_dial = Dial()
     staff_dial.conference(_room(call_sid), start_conference_on_enter=True, end_conference_on_exit=True, beep=False)
     staff.append(staff_dial)
@@ -156,16 +247,21 @@ async def transfer_call(call_sid: str, follow_up_id: int, language: str, caller_
 
 
 def hold_twiml() -> str:
+    from twilio.twiml.voice_response import VoiceResponse
+
     response = VoiceResponse()
     response.play(settings.hold_music_url, loop=0)
     return str(response)
 
 
-async def play_busy_message(call_sid: str, language: str) -> None:
+async def play_busy_message(call_sid: str, language: str, emergency: bool = False) -> None:
     """Nobody picked up: replace the hold music with the busy message, then hang up."""
     language = language if language in BUSY_MESSAGES else "en"
+    from twilio.twiml.voice_response import VoiceResponse
+
     response = VoiceResponse()
-    response.play(_url("/twilio/clinic/busy-audio", lang=language))
+    params = {"lang": language, **({"em": 1} if emergency else {})}
+    response.play(_url("/twilio/clinic/busy-audio", **params))
     response.hangup()
     try:
         await asyncio.to_thread(_client().calls(call_sid).update, twiml=str(response))
@@ -175,13 +271,14 @@ async def play_busy_message(call_sid: str, language: str) -> None:
         logger.info(f"[{call_sid}] Could not play the busy message (caller may have hung up): {exc}")
 
 
-async def busy_message_wav(language: str) -> bytes:
-    """The busy message as a WAV file in Maya's voice (Sarvam), cached per language."""
+async def busy_message_wav(language: str, emergency: bool = False) -> bytes:
+    """The busy message as a WAV file in Maya's voice (Sarvam), cached per language (and emergency or not)."""
     language = language if language in BUSY_MESSAGES else "en"
-    if language not in _busy_audio_cache:
+    key = f"{language}:{'em' if emergency else 'busy'}"
+    if key not in _busy_audio_cache:
         from app.services.voice.sarvam_tts_service import text_to_mulaw
 
-        mulaw = await text_to_mulaw(BUSY_MESSAGES[language], LANGUAGE_DIGITS[language])
+        mulaw = await text_to_mulaw(busy_message(language, emergency), LANGUAGE_DIGITS[language])
         pcm = audioop.ulaw2lin(mulaw, 2)
         buffer = io.BytesIO()
         with wave.open(buffer, "wb") as wav:
@@ -189,5 +286,5 @@ async def busy_message_wav(language: str) -> bytes:
             wav.setsampwidth(2)
             wav.setframerate(8000)
             wav.writeframes(pcm)
-        _busy_audio_cache[language] = buffer.getvalue()
-    return _busy_audio_cache[language]
+        _busy_audio_cache[key] = buffer.getvalue()
+    return _busy_audio_cache[key]

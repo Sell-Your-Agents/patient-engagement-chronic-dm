@@ -152,7 +152,7 @@ const doctorsRoute = new Route({
   component: DoctorsPage,
 })
 
-// Call the agent from the browser (Twilio Voice SDK, same path as a call to the clinic number)
+// Call the agent from the browser (Plivo Browser SDK / Twilio Voice SDK, same path as a call to the clinic number)
 const callAgentRoute = new Route({
   getParentRoute: () => rootRoute,
   path: '/call-agent',

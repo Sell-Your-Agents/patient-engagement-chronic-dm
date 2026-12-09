@@ -83,7 +83,14 @@ from app.services.scheduling.callback_service import create_follow_up
 from app.services.voice.audio_utils import decode_twilio_payload
 from app.services.voice.stt_service import DeepgramStream
 from app.services.voice.call_recorder import CallRecorder
-from app.services.voice.telephony import can_transfer, is_twilio_call, start_call_recording, transfer_call
+from app.services.voice.telephony import (
+    can_transfer,
+    hangup_call,
+    is_phone_call,
+    spaced_digits,
+    start_call_recording,
+    transfer_call,
+)
 from app.services.voice.twilio_service import CallSession
 
 logger = logging.getLogger(__name__)
@@ -97,6 +104,15 @@ TRANSFER_FAILED_LINES = {
     "en": "Sorry, I couldn't connect you right now. Our clinic team will call you back soon. Is there anything else I can help you with?",
     "hi": "माफ़ कीजिए, अभी मैं आपको जोड़ नहीं पाई। हमारी क्लिनिक टीम जल्द ही आपको कॉल करेगी। क्या मैं और कुछ मदद कर सकती हूँ?",
     "te": "సారీ, ఇప్పుడు మిమ్మల్ని కనెక్ట్ చేయలేకపోయాను. మా క్లినిక్ టీమ్ త్వరలో మీకు కాల్ చేస్తారు. ఇంకా ఏమైనా హెల్ప్ కావాలా?",
+}
+# The same for an emergency: the caller must not be left waiting ({number} = the emergency number, spaced out)
+EMERGENCY_TRANSFER_FAILED_LINES = {
+    "en": "Sorry, I couldn't reach our reception team right now. Please hang up and call {number} immediately. "
+          "Again, the number is {number}. Our clinic team will also call you back as soon as possible.",
+    "hi": "माफ़ कीजिए, अभी मैं रिसेप्शन टीम से नहीं जोड़ पाई। कृपया फ़ोन रखकर तुरंत {number} पर कॉल करें। "
+          "फिर से, नंबर है {number}। हमारी क्लिनिक टीम भी जल्द से जल्द आपको कॉल करेगी।",
+    "te": "సారీ, ఇప్పుడు రిసెప్షన్ టీమ్ కి కనెక్ట్ చేయలేకపోయాను. దయచేసి ఫోన్ పెట్టేసి వెంటనే {number} కి కాల్ చేయండి. "
+          "మళ్ళీ చెప్తున్నాను, నంబర్ {number}. మా క్లినిక్ టీమ్ కూడా వీలైనంత త్వరగా మీకు కాల్ చేస్తారు.",
 }
 
 
@@ -270,8 +286,9 @@ class CallAgentSession(CallSession):
         self._transfer_pending = False
         await asyncio.sleep(max(0.0, self._play_until - self._now()) + 0.3)
         task = self.human_task
+        emergency = task is not None and task.kind == KIND_EMERGENCY
         started = task is not None and await transfer_call(
-            self.call_sid, task.id, self.language or "en", task.patient_name, task.reason
+            self.call_sid, task.id, self.language or "en", task.patient_name, task.reason, emergency=emergency
         )
         if started:
             self.call.status = "transferred"
@@ -283,13 +300,16 @@ class CallAgentSession(CallSession):
             if task:
                 task.transfer_status = None
                 await self.db.commit()
-            line = TRANSFER_FAILED_LINES.get(self.language or "en", TRANSFER_FAILED_LINES["en"])
+            lines = EMERGENCY_TRANSFER_FAILED_LINES if emergency else TRANSFER_FAILED_LINES
+            line = lines.get(self.language or "en", lines["en"])
+            if emergency:
+                line = line.format(number=spaced_digits(get_settings().emergency_number))
             self._pending_notes.append("[[TRANSFER_FAILED: the request is on the clinic team's follow-up list]]")
             await self.add_turn("assistant", line)
             await self.speak(line)
 
-    async def start_twilio_recording(self) -> None:
-        """Ask Twilio to record this call; if Twilio refuses, record it on our own server instead."""
+    async def start_provider_recording(self) -> None:
+        """Ask the phone provider (Twilio / Plivo) to record this call; if it refuses, record on our own server instead."""
         if await start_call_recording(self.call_sid, self.call.id):
             return
         if self.is_call_active and self.recorder is None:
@@ -332,7 +352,9 @@ class CallAgentSession(CallSession):
                 await self._handle_human(parse_fields(arg))
                 return ""
             if name == "ESCALATE" and CAP_ESCALATE in caps:
-                await self._handle_escalation(arg.lstrip(":").strip().lower())
+                # "[[ESCALATE:emergency reason=...; name=...]]" (fields optional)
+                kind, _, rest = arg.lstrip(":").strip().partition(" ")
+                await self._handle_escalation(kind.strip(";").lower(), parse_fields(rest))
                 return ""
         except Exception as exc:
             logger.error(f"[{self.call_sid}] Token {name} failed: {exc}", exc_info=True)
@@ -664,13 +686,29 @@ class CallAgentSession(CallSession):
         self._pending_notes.append(f"[[QUESTION_RECORDED #{task.id}]]")
         self._remember(f"UNANSWERED_QUESTION {len(self._questions)}:", f"follow-up #{task.id}: {question}")
 
-    async def _handle_escalation(self, kind: str) -> None:
+    async def _handle_escalation(self, kind: str, fields: Dict[str, str]) -> None:
+        """Urgent follow-up for staff; an emergency is also put straight through to the reception team."""
         kind = KIND_DISTRESS if kind == "distress" else KIND_EMERGENCY
         if kind in self._escalated:
             return
         self._escalated.add(kind)
-        reason = "Caller described a possible emergency" if kind == KIND_EMERGENCY else "Caller sounded in emotional distress"
-        await self._new_follow_up(kind, {}, reason)
+        what = fields.get("reason")
+        if kind == KIND_EMERGENCY:
+            reason = f"Emergency: {what}" if what else "Caller described a possible emergency"
+        else:
+            reason = "Caller sounded in emotional distress"
+        task = await self._new_follow_up(kind, fields, reason)
+        if kind != KIND_EMERGENCY:
+            return
+        if self.human_task is None and can_transfer(self.call_sid):
+            # Same live transfer as HUMAN_ASSISTANCE, rung as soon as this reply has been spoken
+            self.human_task = task
+            task.transfer_status = TRANSFER_RINGING
+            await self.db.commit()
+            self._transfer_pending = True
+            self._remember("ESCALATE:emergency", f"follow-up #{task.id}; connecting the caller to the reception team")
+        else:
+            self._remember("ESCALATE:emergency", f"follow-up #{task.id}; the clinic team will call back urgently")
 
 
 async def save_recording_url(db: AsyncSession, call_id: int) -> None:
@@ -688,11 +726,15 @@ async def save_recording_url(db: AsyncSession, call_id: int) -> None:
         await db.rollback()
 
 
-async def run_call_stream(websocket: WebSocket, call_sid: str, db: AsyncSession, accept: bool = True) -> None:
+async def run_call_stream(
+    websocket: WebSocket, call_sid: str, db: AsyncSession, accept: bool = True, protocol: str = "twilio"
+) -> None:
     """Handle the media-stream websocket for a call.
 
     Twilio sends its Media Streams protocol (connected / start / media / stop). The direct browser
     test (routers/sim_call.py) speaks the same protocol, already accepted, so it passes accept=False.
+    Plivo (protocol="plivo", routers/clinic_plivo.py) sends start / media / stop too, with "streamId"
+    instead of "streamSid"; the agent's audio goes back as "playAudio" (see CallSession).
     """
     if accept:
         await websocket.accept()
@@ -709,6 +751,7 @@ async def run_call_stream(websocket: WebSocket, call_sid: str, db: AsyncSession,
         context = await build_call_context(db, call)
         logger.info(f"[{call_sid}] Call started, capabilities={sorted(context.capabilities)}")
         session = CallAgentSession(websocket, call_sid, call, context)
+        session.media_protocol = protocol
         session.db = db
         if context.language:
             call.language = context.language
@@ -743,14 +786,15 @@ async def run_call_stream(websocket: WebSocket, call_sid: str, db: AsyncSession,
             if event == "connected":
                 logger.info(f"[{call_sid}] Received connected event")
             elif event == "start":
-                session.stream_sid = data["start"]["streamSid"]
+                start = data.get("start") or {}
+                session.stream_sid = start.get("streamSid") or start.get("streamId") or data.get("streamId")
                 call.stream_sid = session.stream_sid
                 logger.info(f"[{call_sid}] Stream started: {session.stream_sid}")
                 if is_recorded(call):
-                    if is_twilio_call(call_sid):
-                        # Real Twilio call (phone or "Call the Agent" through Twilio): Twilio records the
-                        # whole call, including a transfer to staff. Our own recorder is only a fallback.
-                        asyncio.create_task(session.start_twilio_recording())
+                    if is_phone_call(call_sid):
+                        # Real phone call (Twilio or Plivo): the provider records the whole call,
+                        # including a transfer to staff. Our own recorder is only a fallback.
+                        asyncio.create_task(session.start_provider_recording())
                     else:
                         # Browser practice call (no Twilio): recorded on our own server
                         session.recorder = CallRecorder(session._now())
@@ -784,6 +828,9 @@ async def run_call_stream(websocket: WebSocket, call_sid: str, db: AsyncSession,
                 stt_task.cancel()
             if session._stt_switch and not session._stt_switch.done():
                 session._stt_switch.cancel()
+            if protocol == "plivo" and session.call.status != "transferred":
+                # The agent finished (goodbye / silence / max length): make sure the phone call ends
+                await hangup_call(call_sid)
             transcript = session.transcript_text
             duration_seconds = int((datetime.utcnow() - session.started_at).total_seconds())
             await session.close()

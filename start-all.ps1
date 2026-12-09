@@ -90,6 +90,11 @@ if (-not $cloudflared) {
     if ($publicUrl) {
         Set-EnvValue $envFile "API_BASE_URL" $publicUrl
         Write-Host "      Public URL: $publicUrl  (saved to API_BASE_URL in backend\.env)" -ForegroundColor Green
+        # Point the Plivo number's Answer/Hangup URLs at the new tunnel (skipped if Plivo isn't set up)
+        Push-Location (Join-Path $root "backend")
+        & .\venv\Scripts\python.exe -m scripts.plivo_setup
+        if ($LASTEXITCODE -ne 0) { Write-Host "      Plivo number NOT updated (see message above)." -ForegroundColor Yellow }
+        Pop-Location
     } else {
         Write-Host "      Tunnel did not report a URL. Look at the CLOUDFLARE window for an error." -ForegroundColor Red
     }

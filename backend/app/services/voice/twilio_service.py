@@ -101,6 +101,8 @@ class CallSession:
         self.ws = websocket
         self.call_sid = call_sid
         self.stream_sid: Optional[str] = None
+        # Media-stream message format: "twilio" (Twilio and the direct browser test) or "plivo"
+        self.media_protocol = "twilio"
         self.deepgram_stt: Optional[DeepgramStream] = None
         self.sarvam_tts = SarvamTTSService()
         # SarvamTTSService is PlivoTTSService when TTS_PROVIDER=plivo (see sarvam_tts_service.py)
@@ -176,13 +178,17 @@ class CallSession:
         """Send audio straight to the caller (Twilio buffers and plays it in real time)."""
         if not self.stream_sid or not self.is_call_active or not mulaw_bytes:
             return
+        payload = encode_mulaw_for_twilio(mulaw_bytes)
+        if self.media_protocol == "plivo":
+            message = {
+                "event": "playAudio",
+                "media": {"contentType": "audio/x-mulaw", "sampleRate": SAMPLE_RATE, "payload": payload},
+            }
+        else:
+            message = {"event": "media", "streamSid": self.stream_sid, "media": {"payload": payload}}
         async with self._send_lock:
             try:
-                await self.ws.send_json({
-                    "event": "media",
-                    "streamSid": self.stream_sid,
-                    "media": {"payload": encode_mulaw_for_twilio(mulaw_bytes)},
-                })
+                await self.ws.send_json(message)
             except Exception:
                 return
         now = self._now()
@@ -200,7 +206,10 @@ class CallSession:
             return
         async with self._send_lock:
             try:
-                await self.ws.send_json({"event": "clear", "streamSid": self.stream_sid})
+                if self.media_protocol == "plivo":
+                    await self.ws.send_json({"event": "clearAudio", "streamId": self.stream_sid})
+                else:
+                    await self.ws.send_json({"event": "clear", "streamSid": self.stream_sid})
             except Exception:
                 pass
 

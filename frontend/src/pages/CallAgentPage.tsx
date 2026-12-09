@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "../lib/apiClient";
 import { DirectCall } from "../lib/directCall";
+import { PlivoCall } from "../lib/plivoCall";
 import { TwilioCall } from "../lib/twilioCall";
 import { apiErrorMessage } from "../hooks/useClinic";
 import {
@@ -15,8 +16,8 @@ import { PageHeader, Panel, Loader, ErrorState } from "../components/ui";
 import { BookingBadge, TranscriptView } from "../components/clinic";
 
 type Phase = "idle" | "connecting" | "live" | "ended";
-/** direct = free practice straight to the agent; twilio = a real call through Twilio */
-type Mode = "direct" | "twilio";
+/** direct = free practice straight to the agent; real = a real call through the phone provider (Plivo / Twilio) */
+type Mode = "direct" | "real";
 
 const LOOKUP_ATTEMPTS = 30;
 
@@ -32,13 +33,18 @@ function micError(err: unknown, fallback: string) {
     return "Microphone access was blocked. Allow the microphone for this site and try again.";
   if (name === "NotFoundError")
     return "No microphone was found. Connect one and try again.";
-  return apiErrorMessage(err, fallback);
+  // A server error carries its reason in response.data.detail; an error raised in the browser
+  // (e.g. the phone provider's login failed) carries it in its message
+  const isServerError = Boolean((err as { response?: unknown })?.response);
+  const message = (err as { message?: string })?.message;
+  return apiErrorMessage(err, !isServerError && message ? message : fallback);
 }
 
 /**
  * Talk to the agent from the browser, as if you were phoning the clinic.
- * Two ways: "Practice call" goes straight from the browser to the agent (no Twilio, free);
- * "Real call (Twilio)" goes through Twilio like a phone call, so transfers and Twilio recordings work.
+ * Two ways: "Practice call" goes straight from the browser to the agent (no phone provider, free);
+ * "Real call" goes through the phone provider (Plivo, or Twilio) like a phone call, so transfers and
+ * provider recordings work.
  */
 export function CallAgentPage() {
   const status = useQuery({
@@ -58,7 +64,7 @@ export function CallAgentPage() {
   const [logEntry, setLogEntry] = useState<CallLogEntry | null>(null);
   const [lookupDone, setLookupDone] = useState(false);
   const [mode, setMode] = useState<Mode>("direct");
-  const directRef = useRef<DirectCall | TwilioCall | null>(null);
+  const directRef = useRef<DirectCall | PlivoCall | TwilioCall | null>(null);
 
   // Default the record box from the server setting until the user changes it
   useEffect(() => {
@@ -158,9 +164,11 @@ export function CallAgentPage() {
     }
   };
 
-  const startTwilio = async () => {
+  const startReal = async () => {
     resetForCall();
-    const call = new TwilioCall({
+    const providerName = status.data?.provider === "twilio" ? "Twilio" : "Plivo";
+    const Provider = providerName === "Twilio" ? TwilioCall : PlivoCall;
+    const call = new Provider({
       callerNumber: callerNumber.trim(),
       record,
       onConnected: ({ callSid: sid }) => {
@@ -178,7 +186,7 @@ export function CallAgentPage() {
       await call.start();
     } catch (err) {
       directRef.current = null;
-      setError(micError(err, "Could not start the call through Twilio."));
+      setError(micError(err, `Could not start the call through ${providerName}.`));
       setPhase("idle");
     }
   };
@@ -203,6 +211,7 @@ export function CallAgentPage() {
   }
 
   const setup = status.data;
+  const providerLabel = setup.provider === "twilio" ? "Twilio" : "Plivo";
   const inCall = phase === "connecting" || phase === "live";
   const ready = mode === "direct" ? setup.direct_ready : setup.configured;
 
@@ -219,8 +228,8 @@ export function CallAgentPage() {
             <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="How to call">
               {(
                 [
-                  ["direct", "Practice call", "Straight to the agent. Free, no Twilio."],
-                  ["twilio", "Real call (Twilio)", "Like a phone call. Transfers and Twilio recording work."],
+                  ["direct", "Practice call", `Straight to the agent. Free, no ${providerLabel}.`],
+                  ["real", `Real call (${providerLabel})`, `Like a phone call. Transfers and ${providerLabel} recording work.`],
                 ] as const
               ).map(([value, label, hint]) => (
                 <button
@@ -245,7 +254,7 @@ export function CallAgentPage() {
             <p className="text-sm text-ink-soft">
               {mode === "direct"
                 ? "Your microphone talks straight to the agent. Use headphones to avoid echo."
-                : "The call goes through Twilio, exactly like a patient phoning the clinic. Each call costs a little Twilio credit. Use headphones to avoid echo."}{" "}
+                : `The call goes through ${providerLabel}, exactly like a patient phoning the clinic. Each call costs a little ${providerLabel} credit. Use headphones to avoid echo.`}{" "}
               The call appears in Call Records like any other call.
             </p>
 
@@ -255,18 +264,27 @@ export function CallAgentPage() {
                 <b>{setup.direct_missing.join(", ")}</b>
               </p>
             )}
-            {!ready && mode === "twilio" && (
+            {!ready && mode === "real" && (
               <div className="warnbox space-y-1.5">
                 <p>
-                  Twilio calling is not set up yet. Add to backend/.env and
+                  {providerLabel} calling is not set up yet. Add to backend/.env and
                   restart the backend: <b>{setup.missing.join(", ")}</b>
                 </p>
-                <p>
-                  In Twilio, create a TwiML App with Voice URL{" "}
-                  <b className="break-all">{setup.voice_url}</b> and Status
-                  callback <b className="break-all">{setup.status_url}</b> (both
-                  POST).
-                </p>
+                {setup.provider === "twilio" ? (
+                  <p>
+                    In Twilio, create a TwiML App with Voice URL{" "}
+                    <b className="break-all">{setup.voice_url}</b> and Status
+                    callback <b className="break-all">{setup.status_url}</b> (both
+                    POST).
+                  </p>
+                ) : (
+                  <p>
+                    Run <b>{String.raw`.\venv\Scripts\python.exe -m scripts.plivo_setup`}</b> in
+                    backend/: it points the Plivo number at{" "}
+                    <b className="break-all">{setup.voice_url}</b> and creates the
+                    browser endpoint (PLIVO_BROWSER_ENDPOINT).
+                  </p>
+                )}
               </div>
             )}
 
@@ -326,7 +344,7 @@ export function CallAgentPage() {
             <div className="flex flex-wrap items-center gap-3">
               {!inCall ? (
                 <button
-                  onClick={mode === "direct" ? startDirect : startTwilio}
+                  onClick={mode === "direct" ? startDirect : startReal}
                   disabled={!ready}
                   className="btn p"
                 >
