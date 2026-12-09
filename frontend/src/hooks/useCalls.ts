@@ -100,14 +100,6 @@ export function useCallPage(params: CallSearch) {
   })
 }
 
-export function useLiveCalls() {
-  return useQuery({
-    queryKey: ['calls', 'live'],
-    queryFn: async () => (await apiClient.liveCalls()) as Call[],
-    refetchInterval: 5000,
-  })
-}
-
 export function useCall(id: number | null) {
   return useQuery({
     queryKey: ['call', id],

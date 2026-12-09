@@ -170,10 +170,28 @@ export function AppointmentsPage() {
   const counts: Record<Tab, number> = { all: list.length, pending: 0, cancel: 0, upcoming: 0, past: 0, cancelled: 0 }
   for (const a of list) counts[tabOf(a, today)]++
   const shown = (tab === 'all' ? list : list.filter((a) => tabOf(a, today) === tab)).sort((a, b) => {
-    // Upcoming: soonest first; Past: most recent first; otherwise newest request first (as the server sends them)
-    if (tab === 'upcoming') return (a.start_at || '') < (b.start_at || '') ? -1 : 1
-    if (tab === 'past') return (a.start_at || '') < (b.start_at || '') ? 1 : -1
-    return 0
+    // Pending: soonest visit first (no visit time yet: last, oldest request first)
+    // Confirmed: soonest first; Past: most recent first
+    // Cancel requests: oldest request first (the patient is waiting for staff)
+    // Cancelled: most recently cancelled first
+    // All: upcoming visits (soonest first), then past visits (most recent first), then no visit time
+    const cmp = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0)
+    let order = 0
+    if (tab === 'pending') {
+      order = a.start_at && b.start_at ? cmp(a.start_at, b.start_at) : a.start_at ? -1 : b.start_at ? 1 : cmp(a.created_at, b.created_at)
+    } else if (tab === 'upcoming') order = cmp(a.start_at || '', b.start_at || '')
+    else if (tab === 'past') order = cmp(b.start_at || '', a.start_at || '')
+    else if (tab === 'cancel') order = cmp(a.created_at, b.created_at)
+    else if (tab === 'cancelled') order = cmp(b.last_action_at || b.created_at, a.last_action_at || a.created_at)
+    else {
+      // All
+      const group = (x: Appointment) => (!x.start_at ? 2 : x.start_at.slice(0, 10) >= today ? 0 : 1)
+      const ga = group(a)
+      const gb = group(b)
+      if (ga !== gb) return ga - gb
+      order = ga === 1 ? cmp(b.start_at!, a.start_at!) : ga === 0 ? cmp(a.start_at!, b.start_at!) : cmp(b.created_at, a.created_at)
+    }
+    return order || b.id - a.id
   })
   const doctorById = new Map((doctors || []).map((d) => [d.id, d]))
   const keepStatus = (a: Appointment) => (a.confirmed_at ? 'confirmed' : 'pending')
@@ -320,13 +338,16 @@ export function AppointmentsPage() {
                         </td>
                         <td>
                           <span className="clamp2 text-[13.5px]">{a.reason ? sentenceCase(a.reason) : <span className="text-ink-muted">No reason given</span>}</span>
-                          {a.change_note && (
+                          {a.change_note && !a.change_note.startsWith('Rescheduled by staff') && (
                             <small className={`block break-words font-bold ${a.status === 'cancel_requested' ? 'text-bad' : 'text-warn'}`}>{plainTime(a.change_note)}</small>
                           )}
                           <span className="mt-1 inline-block text-[12px] font-bold text-brand">{isOpen ? '▴ Hide appointment details' : '▾ Appointment details'}</span>
                         </td>
                         <td className="overflow-hidden">
                           <AppointmentStatusBadge status={a.status} />
+                          {a.status === 'cancelled' && a.last_action === 'cancelled' && a.last_action_at && (
+                            <small className="mt-1 block text-ink-soft">Cancelled {cancelledOn(a.last_action_at)}</small>
+                          )}
                         </td>
                         <td onClick={(e) => e.stopPropagation()}>
                           {a.call_ref && a.call_log_id ? (
@@ -334,7 +355,7 @@ export function AppointmentsPage() {
                               to="/calls/$id"
                               params={{ id: String(a.call_log_id) }}
                               search={{ from: 'appointments' }}
-                              className="btn sm p whitespace-nowrap"
+                              className="btn sm callref whitespace-nowrap"
                               title="Open the call: transcript and recording"
                             >
                               {a.call_ref} →
@@ -503,6 +524,25 @@ function decisionTime(value: string): string {
   return `${date}, ${time}`
 }
 
+const MONTH_IN_TEXT = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/i
+
+/**
+ * What the patient asked for, in their words ("Tuesday 5:30 PM"), with the calendar date added when the words
+ * don't carry one. Only while the visit is still the one they asked for (staff/patient moves change the date).
+ */
+function askedFor(a: Appointment): string {
+  const words = plainTime(a.preferred_time)
+  if (!words || !a.start_at || a.last_action || MONTH_IN_TEXT.test(words)) return words
+  const date = new Date(a.start_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+  return `${words} · ${date}`
+}
+
+/** "8 Dec" (saved in UTC, shown in local time): when the appointment was cancelled, under its status. */
+function cancelledOn(value: string): string {
+  const d = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(value) ? value : `${value}Z`)
+  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
+}
+
 /** What opens under a row: the details with the call button beside them, then the full story of the call across the whole width. */
 function AppointmentNotes({ a, doctorHours }: { a: Appointment; doctorHours: string | null }) {
   const { name, said } = savedAndHeard(a)
@@ -514,7 +554,7 @@ function AppointmentNotes({ a, doctorHours }: { a: Appointment; doctorHours: str
     ['Doctor', a.doctor_id ? `${a.doctor_name}${a.doctor_specialty ? ` · ${a.doctor_specialty}` : ''}` : a.doctor_requested || 'Not chosen yet'],
     ['Doctor available', doctorHours],
     ['Visit', a.start_at ? visitLabel(a.start_at) : 'Day not set yet'],
-    ['Asked for', plainTime(a.preferred_time)],
+    ['Asked for', askedFor(a)],
     ['Reason', a.reason ? sentenceCase(a.reason) : null],
     ['Language', a.call_language ? LANGUAGE_LABELS[a.call_language] || a.call_language : null],
     ['Staff notes', lastDecision(a)],
@@ -561,25 +601,31 @@ function AppointmentNotes({ a, doctorHours }: { a: Appointment; doctorHours: str
 }
 
 /** Pick a doctor, a day and a rough time within the doctor's working hours (no fixed slots). */
-function VisitPicker({ doctors, doctorId, setDoctorId, visit, setVisit }: {
+function VisitPicker({ doctors, doctorId, setDoctorId, visit, setVisit, required = false, showErrors = false }: {
   doctors: Doctor[]
   doctorId: number | null
   setDoctorId: (id: number | null) => void
   /** "YYYY-MM-DDTHH:MM" (clinic time) */
   visit: string
   setVisit: (v: string) => void
+  /** Mark the fields as required (*) */
+  required?: boolean
+  /** Show "required" messages for empty fields (after the user tried to save) */
+  showErrors?: boolean
 }) {
   const doctor = doctors.find((d) => d.id === doctorId)
   const day = visit.slice(0, 10)
   const time = visit.slice(11, 16)
   const problem = doctor ? visitProblem(doctor, visit) : null
   const setPart = (newDay: string, newTime: string) => setVisit(newDay && newTime ? `${newDay}T${newTime}` : newDay ? `${newDay}T` : '')
+  const star = required ? <span className="text-bad" aria-hidden> *</span> : null
+  const missing = (msg: string) => <small className="mt-1 block text-bad">{msg}</small>
 
   return (
     <div className="space-y-3">
       <label className="block">
-        <span className="lbl mb-1.5 block">Doctor</span>
-        <select className="field" value={doctorId ?? ''} onChange={(e) => setDoctorId(e.target.value ? Number(e.target.value) : null)}>
+        <span className="lbl mb-1.5 block">Doctor{star}</span>
+        <select className="field" required={required} aria-invalid={showErrors && !doctorId} value={doctorId ?? ''} onChange={(e) => setDoctorId(e.target.value ? Number(e.target.value) : null)}>
           <option value="">Choose a doctor…</option>
           {doctors.filter((d) => d.is_active).map((d) => (
             <option key={d.id} value={d.id}>
@@ -587,16 +633,19 @@ function VisitPicker({ doctors, doctorId, setDoctorId, visit, setVisit }: {
             </option>
           ))}
         </select>
+        {showErrors && !doctorId && missing('Choose a doctor.')}
       </label>
       {doctor && <p className="note !my-0 text-[13px]">Available {availabilityLabel(doctor)}. The patient comes any time within these hours.</p>}
       <div className="grid grid-cols-2 gap-3">
         <label>
-          <span className="lbl mb-1.5 block">Day</span>
-          <input type="date" className="field" min={localISODate(new Date())} value={day} onChange={(e) => setPart(e.target.value, time)} />
+          <span className="lbl mb-1.5 block">Day{star}</span>
+          <input type="date" className="field" required={required} aria-invalid={showErrors && !day} min={localISODate(new Date())} value={day} onChange={(e) => setPart(e.target.value, time)} />
+          {showErrors && !day && missing('Pick a day.')}
         </label>
         <label>
-          <span className="lbl mb-1.5 block">Rough time</span>
-          <input type="time" className="field" value={time} onChange={(e) => setPart(day, e.target.value)} />
+          <span className="lbl mb-1.5 block">Rough time{star}</span>
+          <input type="time" className="field" required={required} aria-invalid={showErrors && !time} value={time} onChange={(e) => setPart(day, e.target.value)} />
+          {showErrors && !time && missing('Pick a time.')}
         </label>
       </div>
       {problem && <p className="warnbox !text-[13px]">{problem}</p>}
@@ -667,20 +716,26 @@ function ConfirmModal({ appointment: a, doctors, mode, onClose }: { appointment:
             </div>
           )}
         </div>
-        {a.change_note && <p className="warnbox !text-[13px]">{a.change_note}</p>}
+        {/* Staff's own earlier reschedule note isn't needed here; patient changes still show */}
+        {a.change_note && !a.change_note.startsWith('Rescheduled by staff') && <p className="warnbox !text-[13px]">{a.change_note}</p>}
         {!rescheduling && <p className="text-[13px] text-ink">Call the patient first and agree the doctor, day and rough time. Confirm only what they agreed to.</p>}
-        <VisitPicker doctors={doctors} doctorId={doctorId} setDoctorId={setDoctorId} visit={visit} setVisit={setVisit} />
+        <VisitPicker doctors={doctors} doctorId={doctorId} setDoctorId={setDoctorId} visit={visit} setVisit={setVisit} required={rescheduling} showErrors={rescheduling} />
+        {rescheduling && unchanged && (
+          <p className="warnbox !text-[13px]">Choose a different doctor, day or time. It is the same as the current appointment.</p>
+        )}
         {rescheduling ? (
           <label className="block">
-            <span className="lbl mb-1.5 block">Reason for rescheduling</span>
+            <span className="lbl mb-1.5 block">Reason for rescheduling<span className="text-bad" aria-hidden> *</span></span>
             <textarea
               className="field !h-20 py-2"
+              required
+              aria-invalid={reason.trim().length < 3}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               maxLength={500}
               placeholder="e.g. Doctor on leave that day / Patient asked for an evening slot"
             />
-            {reason.trim().length < 3 && <small className="mt-1 block text-ink-muted">Write a short reason so the team knows why it moved.</small>}
+            {reason.trim().length < 3 && <small className="mt-1 block text-ink-muted">A reason is required (at least 3 characters) so the team knows why it moved.</small>}
           </label>
         ) : (
           <label className="block">

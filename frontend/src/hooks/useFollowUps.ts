@@ -94,7 +94,7 @@ export function useFollowUps(status?: string) {
   return useQuery({
     queryKey: ['follow-ups', status ?? 'all'],
     queryFn: async () => (await apiClient.listFollowUps({ status })) as FollowUp[],
-    refetchInterval: 20000,
+    refetchInterval: 60000,
   })
 }
 

@@ -177,8 +177,8 @@ function UserBadge() {
                 title={dark ? "Switch to light mode" : "Switch to dark mode"}
               >
                 <span className="flex items-center gap-2">
-                  <Icon name={dark ? "moon" : "sun"} className="h-4 w-4" /> Dark
-                  mode
+                  <Icon name={dark ? "sun" : "moon"} className="h-4 w-4" />{" "}
+                  {dark ? "Light mode" : "Dark mode"}
                 </span>
                 <span
                   className="relative inline-block h-5 w-9 shrink-0 rounded-full transition-colors"
@@ -446,8 +446,8 @@ export function GlobalSearch() {
       <button
         className="ibtn"
         onClick={() => setExpanded(true)}
-        title="Search patients (press /)"
-        aria-label="Search patients"
+        title="Quick Search (press /)"
+        aria-label="Quick Search (press /)"
       >
         <Icon name="search" className="h-[18px] w-[18px]" />
       </button>

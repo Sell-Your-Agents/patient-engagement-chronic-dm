@@ -40,7 +40,7 @@ export function useDashboard(days = 14) {
   return useQuery({
     queryKey: ['dashboard', days],
     queryFn: async () => (await apiClient.getDashboard(days)) as DashboardData,
-    refetchInterval: 20000,
+    refetchInterval: 60000,
     placeholderData: (prev) => prev, // keep the old numbers on screen while a new range loads
   })
 }

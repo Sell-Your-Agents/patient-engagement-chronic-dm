@@ -922,6 +922,17 @@ h3 {
   border-color: var(--accent-2);
   color: #fff;
 }
+/* Caller ID link: a light tint of the theme colour (green or blue) with dark text */
+.btn.callref {
+  background: var(--accent-bg);
+  border-color: var(--accent-line);
+  color: var(--accent-ink);
+}
+.btn.callref:hover {
+  background: var(--accent-line);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
 .btn.d {
   color: var(--bad);
   border-color: color-mix(in srgb, var(--bad) 35%, var(--line));

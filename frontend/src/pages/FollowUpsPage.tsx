@@ -117,6 +117,8 @@ export function FollowUpsPage() {
     tab: (search.tab || 'pending') as Tab,
     kind: '',
     page: 1,
+    // Clicking the red urgent banner shows only the urgent (emergency / distress) follow-ups
+    urgentOnly: false,
     // One patient only (from a patient's page); Clear or a refresh shows everyone again
     patientId: (search.patient || null) as number | null,
     // Name, phone or call ID typed in the search box (or given by the Search page)
@@ -125,7 +127,7 @@ export function FollowUpsPage() {
     // is cleaned below), so it is still there after looking at a call and coming back.
     from: search.from as From | undefined,
   })
-  const { tab, kind, page, patientId, q, from: cameFrom } = view
+  const { tab, kind, page, patientId, q, urgentOnly, from: cameFrom } = view
   const setPatientId = (v: number | null) => set('patientId', v)
   const setQ = (v: string) => {
     set('q', v)
@@ -177,7 +179,10 @@ export function FollowUpsPage() {
   const pending = groupByCall(all.filter((t) => t.status === 'pending'))
   const finished = allGroups.filter((g) => g.pending.length === 0)
   const urgent = pending.filter((g) => g.priority === 'urgent').length
-  const shown = tab === 'pending' ? pending : tab === 'done' ? finished : allGroups
+  const baseShown = tab === 'pending' ? pending : tab === 'done' ? finished : allGroups
+  // The urgent filter only applies while there is an urgent banner (not on Done, not when none are left)
+  const urgentActive = urgentOnly && urgent > 0 && tab !== 'done'
+  const shown = urgentActive ? baseShown.filter((g) => g.priority === 'urgent' && g.pending.length > 0) : baseShown
   const paged = paginate(shown, page, setPage, pageSize)
 
   const reopen = async (items: FollowUp[]) => {
@@ -256,10 +261,22 @@ export function FollowUpsPage() {
       )}
 
       {urgent > 0 && tab !== 'done' && (
-        <div className="alertbox mb-3.5 !text-[13.5px]">
+        <button
+          type="button"
+          className="alertbox mb-3.5 w-full text-left !text-[13.5px] cursor-pointer"
+          aria-pressed={urgentActive}
+          title={urgentActive ? 'Show all follow-ups again' : 'Show only the urgent follow-ups'}
+          onClick={() => {
+            set('urgentOnly', !urgentActive)
+            setPage(1)
+          }}
+        >
           <Icon name="alert" className="h-4 w-4 shrink-0" />
-          {urgent} urgent follow-up{urgent === 1 ? '' : 's'}: a caller described an emergency or distress. Call them first.
-        </div>
+          <span className="flex-1">
+            {urgent} urgent follow-up{urgent === 1 ? '' : 's'}: a caller described an emergency or distress. Call them first.
+          </span>
+          <span className="shrink-0 font-bold underline">{urgentActive ? 'Show all' : 'Show only these'}</span>
+        </button>
       )}
 
       <div className="card">
@@ -374,7 +391,7 @@ export function FollowUpsPage() {
                             to="/calls/$id"
                             params={{ id: String(t.call_log_id) }}
                             search={{ from: 'follow-ups' }}
-                            className="btn sm p whitespace-nowrap"
+                            className="btn sm callref whitespace-nowrap"
                             title="Open the call: transcript and recording"
                           >
                             {t.call_ref} →

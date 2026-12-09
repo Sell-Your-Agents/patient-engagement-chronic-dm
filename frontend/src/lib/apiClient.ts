@@ -225,11 +225,6 @@ class ApiClient {
     return response.data
   }
 
-  async liveCalls() {
-    const response = await this.client.get('/calls/live')
-    return response.data
-  }
-
   async callBySid(sid: string) {
     const response = await this.client.get(`/calls/by-sid/${encodeURIComponent(sid)}`)
     return response.data

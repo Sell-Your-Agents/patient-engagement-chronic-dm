@@ -30,7 +30,7 @@ export function useNotifications() {
   return useQuery({
     queryKey: ['notifications'],
     queryFn: async () => (await apiClient.listNotifications()) as NotificationList,
-    refetchInterval: 30000,
+    refetchInterval: 60000,
   })
 }
 
