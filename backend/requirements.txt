@@ -13,6 +13,8 @@ python-jose[cryptography]==3.3.0
 email-validator==2.1.1
 
 twilio==9.4.1
+plivo==4.63.1
+PyJWT==2.15.1
 anthropic==0.45.1
 websockets==13.1
 aiohttp==3.10.11

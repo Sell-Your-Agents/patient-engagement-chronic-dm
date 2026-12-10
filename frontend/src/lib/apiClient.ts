@@ -5,14 +5,16 @@ export interface ApiError {
   detail: string
 }
 
-/** Whether browser calling is set up, and the URLs to enter in the Twilio console. */
+/** Whether browser calling is set up, and the URLs to enter in the phone provider's console. */
 export interface BrowserCallStatus {
-  /** Direct test call (no Twilio) needs only the AI, speech and voice keys */
+  /** Direct test call (no phone provider) needs only the AI, speech and voice keys */
   direct_ready: boolean
   direct_missing: string[]
   /** CLINIC_INBOUND_NUMBER, once the clinic has a real number ("" until then) */
   inbound_number: string
-  /** Twilio Voice SDK browser calling is set up */
+  /** Which provider the "Real call" option uses (BROWSER_CALL_PROVIDER) */
+  provider: 'plivo' | 'twilio'
+  /** Browser calling through that provider is set up */
   configured: boolean
   missing: string[]
   voice_url: string
@@ -264,13 +266,13 @@ class ApiClient {
     return response.data
   }
 
-  // Browser calling ("Call the Agent" page, Twilio Voice SDK)
+  // Browser calling ("Call the Agent" page, Plivo Browser SDK or Twilio Voice SDK)
   async browserCallStatus(): Promise<BrowserCallStatus> {
     const response = await this.client.get('/browser-call/status')
     return response.data
   }
 
-  async browserCallToken(): Promise<{ token: string; identity: string }> {
+  async browserCallToken(): Promise<{ provider?: 'plivo' | 'twilio'; token: string; identity: string; dial?: string }> {
     const response = await this.client.post('/browser-call/token')
     return response.data
   }

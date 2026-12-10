@@ -29,6 +29,31 @@ logging.basicConfig(
 
 logger = logging.getLogger(__name__)
 
+# Set below when the Twilio webhook routes are included (only if the twilio package is installed)
+TWILIO_ROUTES_LOADED = False
+
+
+def _log_telephony_setup() -> None:
+    """Print at startup which phone provider handles calls, so it is clear calls come from Plivo."""
+    from app.routers.browser_call import provider as browser_call_provider
+
+    base = settings.api_base_url.rstrip("/")
+    plivo_ready = bool(settings.plivo_auth_id and settings.plivo_auth_token and settings.plivo_phone_number)
+    lines = [
+        "========== Telephony ==========",
+        f"Phone calls provider : PLIVO ({'configured' if plivo_ready else 'NOT configured: set PLIVO_AUTH_ID / PLIVO_AUTH_TOKEN / PLIVO_PHONE_NUMBER'})",
+        f"Clinic number        : {settings.plivo_phone_number or '-'}",
+        f"Plivo answer URL     : {base}/plivo/clinic/inbound",
+        f"Plivo hangup URL     : {base}/plivo/clinic/hangup",
+        f"Plivo signature check: {'on' if settings.plivo_validate_signature else 'OFF'}",
+        f"Browser 'Real call'  : {browser_call_provider().upper()}"
+        + (f" (endpoint {settings.plivo_browser_endpoint or '-'})" if browser_call_provider() == "plivo" else ""),
+        f"Twilio routes        : {'loaded (standby, not used by the Plivo number)' if TWILIO_ROUTES_LOADED else 'not loaded'}",
+        "===============================",
+    ]
+    for line in lines:
+        logger.info(line)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -50,6 +75,8 @@ async def lifespan(app: FastAPI):
         closed = await close_stale_calls(db, browser_only_any_age=True)
         if closed:
             logger.info(f"Closed {closed} call(s) left in progress by a previous run")
+
+    _log_telephony_setup()
 
     yield
 
@@ -113,7 +140,7 @@ from app.routers import (
     appointments,
     analytics,
     clinic,
-    clinic_twilio,
+    clinic_plivo,
     browser_call,
     sim_call,
     notifications,
@@ -127,9 +154,19 @@ app.include_router(twilio_webhook.router)
 app.include_router(appointments.router)
 app.include_router(analytics.router)
 app.include_router(clinic.router)
-app.include_router(clinic_twilio.router)
+app.include_router(clinic_plivo.router)
 app.include_router(browser_call.router)
 app.include_router(sim_call.router)
+
+# Twilio webhooks: only when the twilio package is installed
+# (the clinic number runs on Plivo; Twilio is kept so it can be switched back)
+try:
+    from app.routers import clinic_twilio
+
+    app.include_router(clinic_twilio.router)
+    TWILIO_ROUTES_LOADED = True
+except ImportError as exc:
+    logger.info(f"Twilio routes not loaded ({exc}); Plivo calls are unaffected")
 app.include_router(notifications.router)
 
 

@@ -65,14 +65,23 @@ a visit is valid if inside them (`visit_problem` / `check_visit`). `slot_minutes
 
 ## Live call pipeline
 
-All three entry points end in `services/agent/call_agent.py::run_call_stream`, which speaks Twilio's
-Media Streams protocol:
+All entry points end in `services/agent/call_agent.py::run_call_stream`, which speaks Twilio's
+Media Streams protocol (or Plivo's, with `protocol="plivo"`):
+- Phone (current clinic number): Plivo application Answer URL `POST {API_BASE_URL}/plivo/clinic/inbound`
+  creates the `CallLog` and returns a bidirectional `<Stream>` to `wss://.../plivo/clinic/stream/{CallUUID}`
+  (`routers/clinic_plivo.py`). Recording, transfer (conference + hold music, staff leg rings from
+  `PLIVO_PHONE_NUMBER`) and hang-up are in `services/voice/plivo_telephony.py`. `telephony.py` routes each
+  call by id: `CA`+32 hex = Twilio, `SIM…` = browser test, anything else = Plivo. `python -m scripts.plivo_setup`
+  points the number at `API_BASE_URL` (`start-all.ps1` runs it). Twilio routers load only if `twilio` is installed.
 - Phone: Twilio number webhook `POST {API_BASE_URL}/twilio/clinic/inbound` creates the `CallLog`, returns
   TwiML opening `wss://.../twilio/stream/{CallSid}` (`routers/clinic_twilio.py`, `twilio_webhook.py`).
 - Browser direct test (the only mode the UI uses): websocket `/api/sim-call/stream`
   (`routers/sim_call.py`, `frontend/src/lib/directCall.ts` does 8 kHz μ-law in the browser). JWT in the first
   message; call_sid prefixed `SIM`. No transfer or recording.
-- Browser via Twilio Voice SDK: backend support exists (`routers/browser_call.py` token), UI doesn't use it.
+- Browser "Real call" on the Call the Agent page: Plivo Browser SDK (`frontend/src/lib/plivoCall.ts`) logs in as
+  endpoint `PLIVO_BROWSER_ENDPOINT` with a token from `POST /api/browser-call/token` and dials the clinic number,
+  hitting the same Answer URL; `X-PH-CallerNumber` / `X-PH-Record` headers stand in for caller ID and the record
+  box. `BROWSER_CALL_PROVIDER=twilio` switches it back to the Twilio Voice SDK (`twilioCall.ts`).
 
 Twilio signs requests against the **public** URL, so webhook validation and stream URLs are built from
 `API_BASE_URL` (`services/public_url.py`), not the incoming request. Wrong `API_BASE_URL` = every webhook 403s.

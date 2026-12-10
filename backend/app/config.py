@@ -62,9 +62,24 @@ class Settings(BaseSettings):
     sarvam_api_key: str = ""
     # Agent voice: "sarvam" (default) or "plivo" (testing)
     tts_provider: str = "sarvam"
-    # Plivo realtime text-to-speech, used when tts_provider is "plivo"
+    # Plivo account (Plivo console > Overview). Used for phone calls on the Plivo number
+    # (services/voice/plivo_telephony.py, routers/clinic_plivo.py) and for Plivo TTS.
     plivo_auth_id: str = ""
     plivo_auth_token: str = ""
+    # The clinic's Plivo number (e.g. +918065955655). Callers dial it; it is also the caller ID used
+    # when the agent rings the front desk for a live transfer.
+    plivo_phone_number: str = ""
+    # Check Plivo's signature on every webhook (X-Plivo-Signature-V3). Keep true; set false only for a
+    # moment while debugging "403 Unauthorized" in the logs (usually a wrong API_BASE_URL).
+    plivo_validate_signature: bool = True
+    # Plivo endpoint the "Call the Agent" page logs in as (Plivo Browser SDK). `python -m scripts.plivo_setup`
+    # creates it and writes its username here. Its calls go to the same Answer URL as the clinic number.
+    plivo_browser_endpoint: str = ""
+    # The clinic's Plivo application (written by plivo_setup); put in browser login tokens so the
+    # browser's calls are answered by it
+    plivo_app_id: str = ""
+    # Which provider the "Real call" option on the "Call the Agent" page uses: "plivo" or "twilio"
+    browser_call_provider: str = "plivo"
     # Override the Plivo TTS WebSocket address; empty = the standard one for plivo_auth_id
     plivo_tts_url: str | None = None
     # Voice used when a call's language has no voice of its own

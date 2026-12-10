@@ -25,6 +25,7 @@ from app.models.call_log import CHANNEL_BROWSER, CHANNEL_PHONE, CallLog
 from app.models.callback_schedule import (
     FOLLOWUP_DONE,
     FOLLOWUP_PENDING,
+    KIND_EMERGENCY,
     TRANSFER_ANSWERED,
     TRANSFER_NOT_ANSWERED,
     FollowUp,
@@ -153,10 +154,10 @@ async def hold_music():
 
 
 @router.get("/busy-audio")
-async def busy_audio(lang: str = "en"):
-    """The 'all our staff are busy' message in Maya's voice, as WAV, for Twilio to play."""
+async def busy_audio(lang: str = "en", em: int = 0):
+    """The 'all our staff are busy' message in Maya's voice, as WAV, for Twilio to play (em=1: emergency version)."""
     try:
-        return Response(content=await busy_message_wav(lang), media_type="audio/wav")
+        return Response(content=await busy_message_wav(lang, emergency=bool(em)), media_type="audio/wav")
     except Exception as exc:
         logger.error(f"Busy message audio failed ({lang}): {exc}")
         return Response(status_code=503)
@@ -196,5 +197,5 @@ async def transfer_status(request: Request, caller: str, fu: int, lang: str = "e
             call.outcome = "Transfer not answered"
             call.next_action = "Clinic staff to call back"
         await db.commit()
-        await play_busy_message(caller, lang)
+        await play_busy_message(caller, lang, emergency=bool(task and task.kind == KIND_EMERGENCY))
     return PlainTextResponse("OK")
