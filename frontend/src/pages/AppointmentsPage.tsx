@@ -15,6 +15,7 @@ import {
   sentenceCase,
   plainTime,
   usePageSize,
+  Drawer,
 } from '../components/ui'
 import { AppointmentStatusBadge, PatientFilterChip, appointmentList, WEEKDAYS, hoursLabel, localISODate, mondayIndex } from '../components/clinic'
 import { toast, errorText } from '../components/toast'
@@ -23,6 +24,7 @@ import { savedAndHeard } from '../hooks/useFollowUps'
 import { matchAppointment } from '../lib/search'
 import { backTarget, useListState, useOnChange, useScrollMemory, type From } from '../lib/backNav'
 import { LANGUAGE_LABELS } from '../hooks/useCalls'
+import { AppointmentCalendar, CalendarToolbar, ViewToggle, useAppointmentsView } from '../components/AppointmentCalendar'
 
 type Tab = 'all' | 'pending' | 'cancel' | 'upcoming' | 'past' | 'cancelled'
 
@@ -101,11 +103,18 @@ export function AppointmentsPage() {
     q: search.q || '',
     page: 1,
     expanded: null as number | null,
+    // The day the calendar views are showing (Day / Week / Month around it)
+    calDate: localISODate(new Date()),
     // Opened from another page (Search, Call Records, Follow-ups, Doctors, a patient): a button back there.
     // Kept with the list (the URL is cleaned), so it is still there after looking at a call and coming back.
     from: search.from as From | undefined,
   })
-  const { tab, doctorId, patientId, q, page, expanded, from: cameFrom } = view
+  const { tab, doctorId, patientId, q, page, expanded, calDate, from: cameFrom } = view
+  // List, Day, Week or Month: remembered in this browser (List until another is picked)
+  const { view: mode, setMode, showList, showCalendar } = useAppointmentsView()
+  const calendar = mode !== 'list'
+  // The appointment opened from the calendar (its details and buttons, in a side panel)
+  const [openId, setOpenId] = useState<number | null>(null)
   useEffect(() => {
     if (search.from) set('from', search.from)
   }, [search.from]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -207,6 +216,12 @@ export function AppointmentsPage() {
       toast.info('No appointment found for that call', 'It may have been removed.')
       return
     }
+    // Calendar views: show the day it is on and open its details there
+    if (calendar) {
+      if (a.start_at) set('calDate', a.start_at.slice(0, 10))
+      setOpenId(a.id)
+      return
+    }
     // Cancel requests have no chip here (staff handle them from Follow-ups), so they open under All
     const own_tab = tabOf(a, localISODate(new Date()))
     setTab(own_tab === 'cancel' ? 'all' : own_tab)
@@ -226,6 +241,23 @@ export function AppointmentsPage() {
     onSuccess: () => toast.success(msg, who),
     onError: (err: unknown) => toast.error('Could not update the appointment', errorText(err, 'Please try again.')),
   })
+  // The same buttons in the list rows and in the calendar's details panel
+  const actionsFor = (a: Appointment) => {
+    const label = savedAndHeard(a).name || 'Patient'
+    return (
+      <RowActions
+        a={a}
+        onConfirm={setConfirming}
+        onReschedule={setRescheduling}
+        onCancel={setCancelling}
+        onVisited={() => update.mutate({ id: a.id, status: 'completed' }, done('Marked as visited', label))}
+        onKeep={() => update.mutate({ id: a.id, status: keepStatus(a) }, done('Appointment kept', label))}
+        busy={update.isPending}
+      />
+    )
+  }
+  const opened = openId ? (all || []).find((a) => a.id === openId) : undefined
+  const undated = shown.filter((a) => !a.start_at).length
 
   return (
     <div>
@@ -276,6 +308,45 @@ export function AppointmentsPage() {
         </div>
       </div>
 
+      {/* List or calendar; the calendar shows the same appointments as the chosen chip, doctor and search */}
+      <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <ViewToggle calendar={calendar} onList={showList} onCalendar={showCalendar} />
+        {calendar && undated > 0 && (
+          <small className="ml-auto text-ink-soft">
+            {undated === 1 ? '1 appointment has' : `${undated} appointments have`} no day yet, so {undated === 1 ? 'it is' : 'they are'} only in the{' '}
+            <button type="button" className="font-bold text-brand hover:underline" onClick={showList}>
+              List
+            </button>
+            .
+          </small>
+        )}
+      </div>
+
+      {mode !== 'list' ? (
+        <div className="card cal-card">
+          <CalendarToolbar mode={mode} cursor={calDate} onCursor={(d) => set('calDate', d)} onMode={setMode} />
+          {isLoading ? (
+            <TableSkeleton rows={7} />
+          ) : error ? (
+            <div className="p-4">
+              <ErrorState text="Could not load appointments" onRetry={() => refetch()} />
+            </div>
+          ) : (
+            <AppointmentCalendar
+              mode={mode}
+              cursor={calDate}
+              appointments={shown}
+              doctors={doctors || []}
+              doctorId={doctorId}
+              onOpen={(a) => setOpenId(a.id)}
+              onPickDay={(d) => {
+                set('calDate', d)
+                setMode('day')
+              }}
+            />
+          )}
+        </div>
+      ) : (
       <div className="card">
         {isLoading ? (
           <TableSkeleton rows={7} />
@@ -364,17 +435,7 @@ export function AppointmentsPage() {
                             <small className="text-ink-muted">—</small>
                           )}
                         </td>
-                        <td onClick={(e) => e.stopPropagation()}>
-                          <RowActions
-                            a={a}
-                            onConfirm={setConfirming}
-                            onReschedule={setRescheduling}
-                            onCancel={setCancelling}
-                            onVisited={() => update.mutate({ id: a.id, status: 'completed' }, done('Marked as visited', label))}
-                            onKeep={() => update.mutate({ id: a.id, status: keepStatus(a) }, done('Appointment kept', label))}
-                            busy={update.isPending}
-                          />
-                        </td>
+                        <td onClick={(e) => e.stopPropagation()}>{actionsFor(a)}</td>
                       </tr>
                       {isOpen && (
                         <tr className="appt-notes-row">
@@ -392,6 +453,19 @@ export function AppointmentsPage() {
         )}
         {!isLoading && <Pagination paged={paged} noun="appointments" pageSize={PAGE_SIZE} onPageSizeChange={setPageSize} />}
       </div>
+      )}
+
+      {/* Calendar: the appointment's details and the same buttons as its row in the list (before the dialogs, so they open on top) */}
+      <Drawer
+        open={!!opened}
+        // Esc in a Confirm / Reschedule / Cancel dialog closes only that dialog
+        onClose={() => !confirming && !rescheduling && !cancelling && setOpenId(null)}
+        title={opened ? savedAndHeard(opened).name || 'Patient' : ''}
+        subtitle={opened ? `${opened.phone_number || 'No number'}${opened.start_at ? ` · ${visitLabel(opened.start_at)}` : ''}` : ''}
+        footer={opened ? <div className="flex flex-wrap items-center justify-between gap-2"><AppointmentStatusBadge status={opened.status} />{actionsFor(opened)}</div> : undefined}
+      >
+        {opened && <AppointmentNotes a={opened} doctorHours={opened.doctor_id && doctorById.get(opened.doctor_id) ? availabilityLabel(doctorById.get(opened.doctor_id)!) : null} />}
+      </Drawer>
 
       {confirming && <ConfirmModal appointment={confirming} doctors={doctors || []} mode="confirm" onClose={() => setConfirming(null)} />}
       {rescheduling && <ConfirmModal appointment={rescheduling} doctors={doctors || []} mode="reschedule" onClose={() => setRescheduling(null)} />}
