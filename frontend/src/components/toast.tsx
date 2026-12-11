@@ -53,7 +53,8 @@ export function errorText(err: any, fallback: string) {
 }
 
 const ICONS: Record<ToastKind, { icon: IconName; tone: string; cls: string }> = {
-  success: { icon: 'check' as IconName, tone: 'ok', cls: 'ok' },
+  // Success follows the theme colour (green or blue); errors and warnings keep red and amber
+  success: { icon: 'check' as IconName, tone: 'a', cls: '' },
   error: { icon: 'x', tone: 'bad', cls: 'bad' },
   info: { icon: 'check' as IconName, tone: 'a', cls: '' },
   warning: { icon: 'alert', tone: 'warn', cls: 'warn' },
