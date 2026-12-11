@@ -2805,7 +2805,7 @@ table.t.fu tr.fu-closed .fu-prio {
 /* Opened appointment notes: details + call button on top, the story of the call across the full width below */
 .appt-notes-top {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 250px;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 55%);
 }
 .appt-notes-aside {
   padding: 16px;
@@ -2834,6 +2834,102 @@ table.t.fu tr.fu-closed .fu-prio {
 .call-btn small {
   color: var(--ink-3);
   font-size: 12px;
+}
+/* Appointment history: a scrolling timeline in the side panel */
+.appt-notes-aside {
+  min-width: 0;
+}
+.hist-list {
+  list-style: none;
+  margin: 0;
+  padding: 2px 6px 2px 0;
+  max-height: 360px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.hist-item {
+  --tone: var(--accent);
+  position: relative;
+  padding: 0 0 18px 22px;
+}
+.hist-item::before {
+  content: '';
+  position: absolute;
+  left: 5px;
+  top: 14px;
+  bottom: -2px;
+  width: 2px;
+  background: var(--line);
+}
+.hist-item:last-child {
+  padding-bottom: 4px;
+}
+.hist-item:last-child::before {
+  display: none;
+}
+.hist-item.tone-warn {
+  --tone: var(--warn);
+}
+.hist-item.tone-bad {
+  --tone: var(--bad);
+}
+.hist-item.tone-ok {
+  --tone: var(--ok);
+}
+.hist-dot {
+  position: absolute;
+  left: 0;
+  top: 4px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--tone);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone) 18%, transparent);
+}
+.hist-title {
+  font-size: 13.5px;
+  font-weight: 800;
+  line-height: 1.3;
+}
+.hist-when {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+.hist-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.hist-moved {
+  margin-top: 3px;
+  font-size: 12.5px;
+  color: var(--warn);
+}
+.hist-chip {
+  display: inline-block;
+  padding: 2px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--accent-line);
+  background: var(--accent-bg);
+  color: var(--accent-ink);
+  font-size: 12px;
+  font-weight: 800;
+}
+a.hist-chip:hover {
+  border-color: var(--accent);
+}
+.hist-chip.plain {
+  border-color: var(--line);
+  background: transparent;
+  color: var(--ink-2);
+}
+.hist-summary {
+  margin-top: 6px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
 }
 .appt-story {
   padding: 14px 16px 16px;

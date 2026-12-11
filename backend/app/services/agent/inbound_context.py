@@ -193,13 +193,30 @@ async def _history_block(db: AsyncSession, call: CallLog) -> str:
     earlier = list((await db.execute(query)).scalars().all())
 
     offset = timedelta(minutes=settings.clinic_utc_offset_minutes)
+    # Calls that booked, moved or cancelled an appointment: their summaries quote times that may have changed
+    # since, so they are shown without the summary text (current details are in UPCOMING APPOINTMENTS)
+    ids = [c.id for c in earlier]
+    appointment_calls: set = set()
+    if ids:
+        appointment_calls |= set((await db.execute(
+            select(Appointment.call_log_id).where(Appointment.call_log_id.in_(ids))
+        )).scalars().all())
+        appointment_calls |= set((await db.execute(
+            select(FollowUp.call_log_id).where(FollowUp.call_log_id.in_(ids), FollowUp.appointment_id.is_not(None))
+        )).scalars().all())
+
     lines = []
     for c in earlier:
         when = ((c.started_at or c.created_at) + offset).strftime("%a %d %b, %I:%M %p")
         who = c.patient_name or "name not given"
+        if c.id in appointment_calls:
+            lines.append(
+                f"- {when} ({who}): about an appointment (booked, moved or cancelled). "
+                "Its day and time are not repeated here; use UPCOMING APPOINTMENTS."
+            )
+            continue
         extras = [x for x in (
             f"doctor: {c.doctor_requested}" if c.doctor_requested else "",
-            f"preferred: {c.preferred_slot}" if c.preferred_slot else "",
             f"outcome: {c.outcome}" if c.outcome else "",
         ) if x]
         lines.append(f"- {when} ({who}): {c.summary}" + (f" [{'; '.join(extras)}]" if extras else ""))

@@ -112,6 +112,76 @@ async def init_db():
                 raise RuntimeError(f'Database schema "{schema}" does not exist. Create it first, or fix DATABASE_SCHEMA in .env.')
         await conn.run_sync(_add_new_columns)
         await conn.run_sync(Base.metadata.create_all)
+    await _backfill_appointment_events()
+
+
+async def _backfill_appointment_events() -> None:
+    """Make appointment_events complete for appointments that predate it. Safe to run on every start:
+    each step is added only when that step is not already in the table.
+
+    From what the old rows still record: the booking call, later calls that moved or asked to cancel it
+    (from its follow-ups), and the latest staff steps (confirmed / cancelled / rescheduled).
+    Only the latest staff action was ever stored, so earlier ones cannot be recovered."""
+    import re
+
+    from sqlalchemy import select
+
+    from app.models.appointment import (
+        ACTOR_PATIENT, ACTOR_STAFF, EVENT_BOOKED, EVENT_CANCEL_REQUESTED, EVENT_CANCELLED, EVENT_CONFIRMED,
+        EVENT_RESCHEDULED, SOURCE_AGENT, Appointment, AppointmentEvent,
+    )
+    from app.models.call_log import CallLog
+    from app.models.callback_schedule import KIND_CANCEL_REQUEST, KIND_RESCHEDULED, FollowUp
+
+    async with AsyncSessionLocal() as db:
+        have = set()
+        for e in (await db.execute(select(AppointmentEvent))).scalars().all():
+            have.add((e.appointment_id, e.kind, e.actor, e.call_log_id))
+        calls = {c.id: c for c in (await db.execute(select(CallLog))).scalars().all()}
+        followups: dict = {}
+        for f in (await db.execute(
+            select(FollowUp).where(
+                FollowUp.appointment_id.is_not(None), FollowUp.call_log_id.is_not(None),
+                FollowUp.kind.in_((KIND_RESCHEDULED, KIND_CANCEL_REQUEST)),
+            ).order_by(FollowUp.created_at, FollowUp.id)
+        )).scalars().all():
+            followups.setdefault(f.appointment_id, []).append(f)
+
+        def add(a_id, kind, actor, when, **kw):
+            key = (a_id, kind, actor, kw.get("call_log_id"))
+            if key in have:
+                return
+            have.add(key)
+            db.add(AppointmentEvent(appointment_id=a_id, kind=kind, actor=actor, created_at=when, **kw))
+
+        for a in (await db.execute(select(Appointment))).scalars().all():
+            # The booking call
+            if a.call_log_id and a.source == SOURCE_AGENT:
+                call = calls.get(a.call_log_id)
+                moved = a.last_action == "rescheduled"
+                add(a.id, EVENT_BOOKED, ACTOR_PATIENT, (call.started_at or call.created_at) if call else a.created_at,
+                    call_log_id=a.call_log_id, reason=a.reason,
+                    detail=None if moved or not a.preferred_time else a.preferred_time)
+            # Later calls: the patient moved it or asked to cancel
+            for f in followups.get(a.id, []):
+                if f.call_log_id == a.call_log_id:
+                    continue
+                if f.kind == KIND_RESCHEDULED:
+                    m = re.search(r"from (.+) to (.+)$", f.reason or "")
+                    add(a.id, EVENT_RESCHEDULED, ACTOR_PATIENT, f.created_at, call_log_id=f.call_log_id,
+                        detail=f"{m.group(1)} → {m.group(2)}" if m else f.preferred_time)
+                else:
+                    add(a.id, EVENT_CANCEL_REQUESTED, ACTOR_PATIENT, f.created_at, call_log_id=f.call_log_id,
+                        detail=f.preferred_time)
+            # The latest staff steps
+            if a.confirmed_at:
+                add(a.id, EVENT_CONFIRMED, ACTOR_STAFF, a.confirmed_at, user_id=a.confirmed_by_user_id)
+            if a.last_action_at and a.last_action == "cancelled":
+                add(a.id, EVENT_CANCELLED, ACTOR_STAFF, a.last_action_at, reason=a.last_action_reason)
+            elif a.last_action_at and a.last_action == "rescheduled" and (a.change_note or "").startswith("Rescheduled by staff"):
+                add(a.id, EVENT_RESCHEDULED, ACTOR_STAFF, a.last_action_at, reason=a.last_action_reason,
+                    detail=a.change_note.replace("Rescheduled by staff: ", "", 1))
+        await db.commit()
 
 
 async def get_db():

@@ -23,11 +23,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.models.appointment import (
+    ACTOR_PATIENT,
+    EVENT_BOOKED,
+    EVENT_CANCEL_REQUESTED,
+    EVENT_RESCHEDULED,
     SOURCE_AGENT,
     STATUS_CANCEL_REQUESTED,
     STATUS_CONFIRMED,
     STATUS_PENDING,
     Appointment,
+    log_event,
 )
 from app.models.callback_schedule import (
     FOLLOWUP_PENDING,
@@ -133,6 +138,9 @@ async def record_appointment_request(
     )
     db.add(appointment)
     await db.flush()
+    if call_log_id:
+        log_event(db, appointment.id, EVENT_BOOKED, ACTOR_PATIENT, call_log_id=call_log_id,
+                  detail=appointment_when(appointment), reason=reason)
 
     result = await get_provider().book(appointment, doctor)
     if result.confirmed:
@@ -241,6 +249,8 @@ async def reschedule_appointment(
     appointment.last_action = "rescheduled"
     appointment.last_action_reason = "Patient moved it on the call"
     appointment.last_action_at = datetime.utcnow()
+    log_event(db, appointment.id, EVENT_RESCHEDULED, ACTOR_PATIENT, call_log_id=call_log_id,
+              detail=f"{before} → {now_text}")
     await _sync_follow_ups(db, appointment, doctor)
     await create_follow_up(
         db,
@@ -267,6 +277,8 @@ async def request_cancellation(
     appointment.status = STATUS_CANCEL_REQUESTED
     appointment.change_note = "Patient asked to cancel" + (f": {reason}" if reason else "")
     appointment.change_note = appointment.change_note[:300]
+    log_event(db, appointment.id, EVENT_CANCEL_REQUESTED, ACTOR_PATIENT, call_log_id=call_log_id,
+              detail=appointment_when(appointment), reason=reason)
     doctor_name = appointment.doctor.name if appointment.doctor else (appointment.doctor_requested or "the doctor")
     await create_follow_up(
         db,

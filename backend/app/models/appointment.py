@@ -64,7 +64,7 @@ class Appointment(Base):
     # Reference returned by a connected clinic appointment system, if any
     external_ref: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
     staff_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    # Last change to the visit, for staff, e.g. "Moved by patient: was Fri 21 Nov, around 2 PM",
+    # Last change to the visit, for staff, e.g. ": was Fri 21 Nov, around 2 PM",
     # "Patient asked to cancel", "Rescheduled by staff: was ..."
     change_note: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
     # The latest decision on the visit: "cancelled" or "rescheduled", why, and when (UTC).
@@ -83,3 +83,53 @@ class Appointment(Base):
     @property
     def doctor_display_name(self) -> str:
         return self.doctor.name if self.doctor else (self.doctor_requested or "Not chosen")
+
+
+# What happened to an appointment, in order: one row per step, from a call or from staff
+EVENT_BOOKED = "booked"
+EVENT_RESCHEDULED = "rescheduled"
+EVENT_CANCEL_REQUESTED = "cancel_requested"
+EVENT_CANCELLED = "cancelled"
+EVENT_CONFIRMED = "confirmed"
+EVENT_KEPT = "kept"  # staff declined a patient's cancellation request
+
+ACTOR_PATIENT = "patient"  # on a call
+ACTOR_STAFF = "staff"
+
+
+class AppointmentEvent(Base):
+    """History of an appointment (booked, moved, cancel asked, confirmed, cancelled ...).
+
+    Call events carry call_log_id (and so that call's summary); staff events carry user_id.
+    """
+
+    __tablename__ = "appointment_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    appointment_id: Mapped[int] = mapped_column(ForeignKey("appointments.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(20))
+    actor: Mapped[str] = mapped_column(String(10))
+    call_log_id: Mapped[Optional[int]] = mapped_column(ForeignKey("call_logs.id"), nullable=True)
+    user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    # e.g. "Fri 12 Dec, around 12 PM -> Fri 11 Dec, around 11:30 AM"
+    detail: Mapped[Optional[str]] = mapped_column(String(400), nullable=True)
+    reason: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+def log_event(
+    db,
+    appointment_id: int,
+    kind: str,
+    actor: str,
+    *,
+    call_log_id: Optional[int] = None,
+    user_id: Optional[int] = None,
+    detail: Optional[str] = None,
+    reason: Optional[str] = None,
+) -> None:
+    """Add a history row (committed with the caller's transaction)."""
+    db.add(AppointmentEvent(
+        appointment_id=appointment_id, kind=kind, actor=actor, call_log_id=call_log_id, user_id=user_id,
+        detail=(detail or None) and detail[:400], reason=(reason or None) and reason[:500],
+    ))

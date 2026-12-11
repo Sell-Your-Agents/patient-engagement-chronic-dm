@@ -338,7 +338,7 @@ export function AppointmentsPage() {
                         </td>
                         <td>
                           <span className="clamp2 text-[13.5px]">{a.reason ? sentenceCase(a.reason) : <span className="text-ink-muted">No reason given</span>}</span>
-                          {a.change_note && !a.change_note.startsWith('Rescheduled by staff') && (
+                          {a.change_note && (
                             <small className={`block break-words font-bold ${a.status === 'cancel_requested' ? 'text-bad' : 'text-warn'}`}>{plainTime(a.change_note)}</small>
                           )}
                           <span className="mt-1 inline-block text-[12px] font-bold text-brand">{isOpen ? '▴ Hide appointment details' : '▾ Appointment details'}</span>
@@ -359,6 +359,7 @@ export function AppointmentsPage() {
                               title="Open the call: transcript and recording"
                             >
                               {a.call_ref} →
+                              {!!a.related_calls?.length && <span className="ml-1 text-[11px] font-semibold text-ink-soft">+{a.related_calls.length}</span>}
                             </Link>
                           ) : (
                             <small className="text-ink-muted">—</small>
@@ -502,20 +503,6 @@ function RowActions({ a, onConfirm, onReschedule, onCancel, onVisited, onKeep, b
   )
 }
 
-/**
- * Only the latest decision: "Cancelled: Duplicate booking" or "Rescheduled: Doctor on leave" (its date and time
- * show on the next line). A reschedule followed by a cancel shows just the cancel. Older appointments (saved
- * before the decision was kept) fall back to the last line of the staff notes.
- */
-function lastDecision(a: Appointment): string | null {
-  if (a.last_action) {
-    const what = a.last_action === 'cancelled' ? 'Cancelled' : 'Rescheduled'
-    return a.last_action_reason ? `${what}: ${a.last_action_reason}` : what
-  }
-  const lines = (a.staff_notes || '').split('\n').map((l) => l.trim()).filter(Boolean)
-  return lines.length ? lines[lines.length - 1]! : null
-}
-
 /** The real date of the decision (never "Today"): "Thu 3 Dec 2026, 10:15:56 PM" (saved in UTC, shown in local time). */
 function decisionTime(value: string): string {
   const d = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(value) ? value : `${value}Z`)
@@ -524,7 +511,7 @@ function decisionTime(value: string): string {
   return `${date}, ${time}`
 }
 
-const MONTH_IN_TEXT = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/i
+const MONTH_IN_TEXT =/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/i
 
 /**
  * What the patient asked for, in their words ("Tuesday 5:30 PM"), with the calendar date added when the words
@@ -543,6 +530,72 @@ function cancelledOn(value: string): string {
   return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
 }
 
+const EVENT_TITLES: Record<string, [string, string]> = {
+  booked: ['Appointment requested', 'Booked by staff'],
+  rescheduled: ['Patient moved the appointment', 'Staff rescheduled the appointment'],
+  cancel_requested: ['Patient asked to cancel', 'Cancellation requested'],
+  confirmed: ['Appointment confirmed', 'Staff confirmed the appointment'],
+  cancelled: ['Appointment cancelled', 'Staff cancelled the appointment'],
+  kept: ['Cancellation declined', 'Staff kept the appointment'],
+}
+
+/** Colour of an event's dot on the history rail */
+const EVENT_TONE: Record<string, string> = {
+  booked: 'accent', rescheduled: 'warn', cancel_requested: 'bad', cancelled: 'bad', confirmed: 'ok', kept: 'ok',
+}
+
+/** Every step in order, in a scrolling list: what happened, when, and the call (button) or the staff member who did it. */
+function AppointmentHistory({ a }: { a: Appointment }) {
+  const events = a.timeline ?? []
+  if (!events.length) {
+    return (
+      <>
+        <span className="lbl">Appointment history</span>
+        {a.call_log_id ? (
+          <Link to="/calls/$id" params={{ id: String(a.call_log_id) }} search={{ from: 'appointments' }} className="call-btn" title="Open the call: full transcript and recording">
+            <b>{a.call_ref}</b>
+            <small>{a.call_at ? friendlyTime(a.call_at, true) : 'Booking call'}</small>
+          </Link>
+        ) : (
+          <small className="text-ink-muted">{a.source === 'agent' ? 'No call is linked to this request.' : 'Booked by clinic staff, not on a call.'}</small>
+        )}
+        {a.source === 'agent' && a.call_summary && <p className="hist-summary">{a.call_summary}</p>}
+      </>
+    )
+  }
+  return (
+    <>
+      <span className="lbl">Appointment history · {events.length}</span>
+      <ol className="hist-list">
+        {events.map((e, i) => {
+          const [patientTitle, staffTitle] = EVENT_TITLES[e.kind] ?? [e.kind, e.kind]
+          const onCall = e.actor === 'patient'
+          return (
+            <li key={i} className={`hist-item tone-${EVENT_TONE[e.kind] ?? 'accent'}`}>
+              <span className="hist-dot" aria-hidden />
+              <div className="hist-head">
+                <span className="hist-title">{onCall ? patientTitle : staffTitle}</span>
+                {onCall && e.call_log_id ? (
+                  <Link to="/calls/$id" params={{ id: String(e.call_log_id) }} search={{ from: 'appointments' }} className="hist-chip" title="Open the call: full transcript and recording">
+                    {e.call_ref}
+                  </Link>
+                ) : (
+                  <span className="hist-chip plain">By {e.staff_name || 'staff'}</span>
+                )}
+                <span className="hist-when">{decisionTime(e.at)}</span>
+              </div>
+              {e.kind === 'rescheduled' && e.detail?.includes('→') && (
+                <div className="hist-moved">Moved to <b>{e.detail.split('→').pop()!.trim()}</b></div>
+              )}
+              {onCall && <p className="hist-summary">{e.call_summary || 'The call summary appears here a few seconds after the call ends.'}</p>}
+            </li>
+          )
+        })}
+      </ol>
+    </>
+  )
+}
+
 /** What opens under a row: the details with the call button beside them, then the full story of the call across the whole width. */
 function AppointmentNotes({ a, doctorHours }: { a: Appointment; doctorHours: string | null }) {
   const { name, said } = savedAndHeard(a)
@@ -557,9 +610,6 @@ function AppointmentNotes({ a, doctorHours }: { a: Appointment; doctorHours: str
     ['Asked for', askedFor(a)],
     ['Reason', a.reason ? sentenceCase(a.reason) : null],
     ['Language', a.call_language ? LANGUAGE_LABELS[a.call_language] || a.call_language : null],
-    ['Staff notes', lastDecision(a)],
-    // When that decision was made, on its own line: "Cancelled on" / "Rescheduled on"
-    [a.last_action === 'cancelled' ? 'Cancelled on' : 'Rescheduled on', a.last_action && a.last_action_at ? decisionTime(a.last_action_at) : null],
   ]
 
   return (
@@ -579,23 +629,9 @@ function AppointmentNotes({ a, doctorHours }: { a: Appointment; doctorHours: str
           </div>
         </div>
         <div className="appt-notes-aside">
-          <span className="lbl">The call</span>
-          {a.call_log_id ? (
-            <Link to="/calls/$id" params={{ id: String(a.call_log_id) }} search={{ from: 'appointments' }} className="call-btn" title="Open the call: full transcript and recording">
-              <b>Open call {a.call_ref} →</b>
-              <small>{a.call_at ? `${friendlyTime(a.call_at, true)} · ` : ''}full transcript and recording</small>
-            </Link>
-          ) : (
-            <small className="text-ink-muted">{a.source === 'agent' ? 'No call is linked to this request.' : 'Booked by clinic staff, not on a call.'}</small>
-          )}
+          <AppointmentHistory a={a} />
         </div>
       </div>
-      {a.source === 'agent' && (
-        <div className="appt-story">
-          <span className="lbl mb-1.5 block !text-[var(--ink-2)]">Summary</span>
-          <p>{a.call_summary || (a.call_log_id ? 'The call summary appears here a few seconds after the call ends.' : 'No call is linked to this request.')}</p>
-        </div>
-      )}
     </div>
   )
 }
@@ -717,7 +753,6 @@ function ConfirmModal({ appointment: a, doctors, mode, onClose }: { appointment:
           )}
         </div>
         {/* Staff's own earlier reschedule note isn't needed here; patient changes still show */}
-        {a.change_note && !a.change_note.startsWith('Rescheduled by staff') && <p className="warnbox !text-[13px]">{a.change_note}</p>}
         {!rescheduling && <p className="text-[13px] text-ink">Call the patient first and agree the doctor, day and rough time. Confirm only what they agreed to.</p>}
         <VisitPicker doctors={doctors} doctorId={doctorId} setDoctorId={setDoctorId} visit={visit} setVisit={setVisit} required={rescheduling} showErrors={rescheduling} />
         {rescheduling && unchanged && (

@@ -46,6 +46,24 @@ export interface Appointment {
   call_language?: string | null
   /** Name on the patient record (patient_name is the name as heard on the call) */
   patient_saved_name?: string | null
+  /** Later calls that moved or cancelled this appointment (call_log_id is the booking call), oldest first */
+  related_calls?: { call_log_id: number; call_ref: string; kind: string; at: string }[]
+  /** Everything that happened to it, oldest first: calls (with each call's summary) and staff actions */
+  timeline?: AppointmentEvent[]
+}
+
+export interface AppointmentEvent {
+  /** booked | rescheduled | cancel_requested | confirmed | cancelled | kept */
+  kind: string
+  /** patient (on a call) | staff */
+  actor: 'patient' | 'staff'
+  at: string
+  staff_name?: string | null
+  call_log_id?: number | null
+  call_ref?: string | null
+  call_summary?: string | null
+  detail?: string | null
+  reason?: string | null
 }
 
 export interface AppointmentParams {

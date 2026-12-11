@@ -20,6 +20,14 @@ from app.auth.deps import get_current_user
 from app.config import get_settings
 from app.database import get_db
 from app.models.appointment import (
+    ACTOR_PATIENT,
+    ACTOR_STAFF,
+    EVENT_BOOKED,
+    EVENT_CANCEL_REQUESTED,
+    EVENT_CANCELLED,
+    EVENT_CONFIRMED,
+    EVENT_KEPT,
+    EVENT_RESCHEDULED,
     SOURCE_STAFF,
     STATUS_CANCEL_REQUESTED,
     STATUS_CANCELLED,
@@ -27,9 +35,11 @@ from app.models.appointment import (
     STATUS_PENDING,
     STATUSES,
     Appointment,
+    AppointmentEvent,
+    log_event,
 )
 from app.models.call_log import CallLog, call_ref
-from app.models.callback_schedule import FOLLOWUP_PENDING, KIND_CANCEL_REQUEST, FollowUp
+from app.models.callback_schedule import FOLLOWUP_PENDING, KIND_CANCEL_REQUEST, KIND_RESCHEDULED, FollowUp
 from app.models.doctor import Doctor
 from app.models.user import User
 from app.routers.clinic import normalize_phone
@@ -83,9 +93,46 @@ class AppointmentResponse(BaseModel):
     call_language: Optional[str] = None
     # The name saved on the patient record (patient_name is the name as heard on the call)
     patient_saved_name: Optional[str] = None
+    # Later calls that moved or cancelled this appointment (the booking call is call_log_id), oldest first
+    related_calls: List["RelatedCall"] = []
+    # Everything that happened to it, oldest first: calls (with each call's summary) and staff actions
+    timeline: List["TimelineEvent"] = []
 
 
-def _out(a: Appointment, call: Optional[CallLog] = None, saved_name: Optional[str] = None) -> AppointmentResponse:
+class TimelineEvent(BaseModel):
+    # booked | rescheduled | cancel_requested | confirmed | cancelled | kept
+    kind: str
+    # patient (on a call) | staff
+    actor: str
+    at: datetime
+    staff_name: Optional[str] = None
+    call_log_id: Optional[int] = None
+    call_ref: Optional[str] = None
+    # That call's summary (null until it has been summarised, and for staff actions)
+    call_summary: Optional[str] = None
+    detail: Optional[str] = None
+    reason: Optional[str] = None
+
+
+class RelatedCall(BaseModel):
+    call_log_id: int
+    call_ref: str
+    # rescheduled | cancel_request
+    kind: str
+    at: datetime
+
+
+AppointmentResponse.model_rebuild()
+TimelineEvent.model_rebuild()
+
+
+def _out(
+    a: Appointment,
+    call: Optional[CallLog] = None,
+    saved_name: Optional[str] = None,
+    related: Optional[List[RelatedCall]] = None,
+    timeline: Optional[List[TimelineEvent]] = None,
+) -> AppointmentResponse:
     return AppointmentResponse(
         id=a.id,
         doctor_id=a.doctor_id,
@@ -117,7 +164,97 @@ def _out(a: Appointment, call: Optional[CallLog] = None, saved_name: Optional[st
         call_at=(call.started_at or call.created_at) if call else None,
         call_language=call.language if call else None,
         patient_saved_name=saved_name,
+        related_calls=related or [],
+        timeline=timeline or [],
     )
+
+
+async def _related_calls(db: AsyncSession, appointments: List[Appointment]) -> Dict[int, List[RelatedCall]]:
+    """Calls after the booking call that moved or cancelled each appointment, from its follow-ups (one query)."""
+    ids = [a.id for a in appointments]
+    if not ids:
+        return {}
+    rows = (await db.execute(
+        select(FollowUp)
+        .where(
+            FollowUp.appointment_id.in_(ids),
+            FollowUp.call_log_id.is_not(None),
+            FollowUp.kind.in_((KIND_RESCHEDULED, KIND_CANCEL_REQUEST)),
+        )
+        .order_by(FollowUp.created_at, FollowUp.id)
+    )).scalars().all()
+    booked_on = {a.id: a.call_log_id for a in appointments}
+    out: Dict[int, List[RelatedCall]] = {}
+    for t in rows:
+        if t.call_log_id == booked_on.get(t.appointment_id):
+            continue
+        out.setdefault(t.appointment_id, []).append(
+            RelatedCall(call_log_id=t.call_log_id, call_ref=call_ref(t.call_log_id), kind=t.kind, at=t.created_at)
+        )
+    return out
+
+
+_LEGACY_KIND = {KIND_RESCHEDULED: EVENT_RESCHEDULED, KIND_CANCEL_REQUEST: EVENT_CANCEL_REQUESTED}
+
+
+async def _timelines(
+    db: AsyncSession,
+    appointments: List[Appointment],
+    calls: Dict[int, CallLog],
+    related: Dict[int, List[RelatedCall]],
+) -> Dict[int, List[TimelineEvent]]:
+    """Each appointment's history, oldest first: stored events, plus the booking call and any later calls
+    of appointments that predate the event log (so older ones still show their calls)."""
+    ids = [a.id for a in appointments]
+    if not ids:
+        return {}
+    rows = (await db.execute(
+        select(AppointmentEvent).where(AppointmentEvent.appointment_id.in_(ids)).order_by(AppointmentEvent.created_at, AppointmentEvent.id)
+    )).scalars().all()
+    stored: Dict[int, List[AppointmentEvent]] = {}
+    for e in rows:
+        stored.setdefault(e.appointment_id, []).append(e)
+
+    # Calls we need summaries for (the booking calls are already loaded) and staff names
+    need = {e.call_log_id for e in rows if e.call_log_id and e.call_log_id not in calls}
+    need |= {r.call_log_id for rel in related.values() for r in rel if r.call_log_id not in calls}
+    summaries = {c.id: c for c in calls.values()}
+    if need:
+        for c in (await db.execute(select(CallLog).where(CallLog.id.in_(need)))).scalars().all():
+            summaries[c.id] = c
+    user_ids = {e.user_id for e in rows if e.user_id}
+    staff = {}
+    if user_ids:
+        staff = {u.id: u.name for u in (await db.execute(select(User).where(User.id.in_(user_ids)))).scalars().all()}
+
+    def call_bits(call_id: Optional[int]) -> dict:
+        if not call_id:
+            return {}
+        c = summaries.get(call_id)
+        return {"call_log_id": call_id, "call_ref": call_ref(call_id), "call_summary": c.summary if c else None}
+
+    out: Dict[int, List[TimelineEvent]] = {}
+    for a in appointments:
+        events = [
+            TimelineEvent(
+                kind=e.kind, actor=e.actor, at=e.created_at, staff_name=staff.get(e.user_id),
+                detail=e.detail, reason=e.reason, **call_bits(e.call_log_id),
+            )
+            for e in stored.get(a.id, [])
+        ]
+        have_calls = {e.call_log_id for e in events if e.call_log_id}
+        legacy: List[TimelineEvent] = []
+        if a.call_log_id and a.call_log_id not in have_calls and a.source != SOURCE_STAFF:
+            call = summaries.get(a.call_log_id)
+            legacy.append(TimelineEvent(
+                kind=EVENT_BOOKED, actor=ACTOR_PATIENT, at=(call.started_at or call.created_at) if call else a.created_at,
+                **call_bits(a.call_log_id),
+            ))
+        for r in related.get(a.id, []):
+            if r.call_log_id not in have_calls:
+                legacy.append(TimelineEvent(kind=_LEGACY_KIND.get(r.kind, r.kind), actor=ACTOR_PATIENT, at=r.at, **call_bits(r.call_log_id)))
+        out[a.id] = sorted(legacy + events, key=lambda e: e.at)
+    return out
 
 
 async def _calls_by_id(db: AsyncSession, appointments: List[Appointment]) -> Dict[int, CallLog]:
@@ -134,7 +271,10 @@ async def _full(db: AsyncSession, appointment_id: int) -> AppointmentResponse:
     appointment = await _load(db, appointment_id)
     call = await db.get(CallLog, appointment.call_log_id) if appointment.call_log_id else None
     names = await saved_patient_names(db, [appointment.patient_id])
-    return _out(appointment, call, names.get(appointment.patient_id))
+    related = await _related_calls(db, [appointment])
+    calls = {call.id: call} if call else {}
+    timelines = await _timelines(db, [appointment], calls, related)
+    return _out(appointment, call, names.get(appointment.patient_id), related.get(appointment.id), timelines.get(appointment.id))
 
 
 async def sync_call_booking_status(db: AsyncSession, call_log_id: Optional[int]) -> None:
@@ -196,7 +336,9 @@ async def list_appointments(
     appointments = list(result.scalars().all())
     calls = await _calls_by_id(db, appointments)
     names = await saved_patient_names(db, [a.patient_id for a in appointments])
-    return [_out(a, calls.get(a.call_log_id), names.get(a.patient_id)) for a in appointments]
+    related = await _related_calls(db, appointments)
+    timelines = await _timelines(db, appointments, calls, related)
+    return [_out(a, calls.get(a.call_log_id), names.get(a.patient_id), related.get(a.id), timelines.get(a.id)) for a in appointments]
 
 
 class StaffAppointmentCreate(BaseModel):
@@ -237,6 +379,10 @@ async def create_appointment(
         confirmed_at=datetime.utcnow() if data.confirmed else None,
     )
     db.add(appointment)
+    await db.flush()
+    log_event(db, appointment.id, EVENT_BOOKED, ACTOR_STAFF, user_id=user.id, detail=visit_text(start_at), reason=data.reason)
+    if data.confirmed:
+        log_event(db, appointment.id, EVENT_CONFIRMED, ACTOR_STAFF, user_id=user.id)
     await db.commit()
     return await _full(db, appointment.id)
 
@@ -288,6 +434,7 @@ async def update_appointment(
                 raise HTTPException(status_code=400, detail=str(err))
             appointment.start_at = start
             appointment.end_at = None
+            appointment.preferred_time = visit_text(start)
         appointment.doctor_id = doctor.id
         appointment.doctor = doctor
         if moved and appointment.start_at:
@@ -296,6 +443,8 @@ async def update_appointment(
                 appointment.last_action = "rescheduled"
                 appointment.last_action_reason = (data.reason or "").strip() or None
                 appointment.last_action_at = datetime.utcnow()
+                log_event(db, appointment.id, EVENT_RESCHEDULED, ACTOR_STAFF, user_id=user.id,
+                          detail=f"{before} → {appointment_when(appointment)}", reason=data.reason)
             # Open tasks for this appointment show the new doctor and time
             tasks = await db.execute(
                 select(FollowUp).where(FollowUp.appointment_id == appointment.id, FollowUp.status == FOLLOWUP_PENDING)
@@ -319,6 +468,11 @@ async def update_appointment(
             appointment.last_action = "cancelled"
             appointment.last_action_reason = (data.reason or "").strip() or None
             appointment.last_action_at = datetime.utcnow()
+        if previous == STATUS_CANCEL_REQUESTED and data.status != STATUS_CANCELLED:
+            log_event(db, appointment.id, EVENT_KEPT, ACTOR_STAFF, user_id=user.id, reason=data.reason)
+        elif data.status in (STATUS_CONFIRMED, STATUS_CANCELLED):
+            log_event(db, appointment.id, EVENT_CONFIRMED if data.status == STATUS_CONFIRMED else EVENT_CANCELLED,
+                      ACTOR_STAFF, user_id=user.id, reason=data.reason if data.status == STATUS_CANCELLED else None)
         if data.status in (STATUS_CONFIRMED, STATUS_CANCELLED):
             await close_appointment_follow_ups(db, appointment.id, user.id)
         elif previous == STATUS_CANCEL_REQUESTED:
