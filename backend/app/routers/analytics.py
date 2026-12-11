@@ -1,9 +1,9 @@
 """Dashboard numbers: calls, intents, languages, appointment requests and follow-ups."""
 from collections import Counter
-from datetime import datetime, timedelta
-from typing import Dict
+from datetime import date, datetime, timedelta
+from typing import Dict, Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,15 +27,29 @@ def _local(utc: datetime) -> datetime:
 @router.get("/dashboard")
 async def dashboard(
     days: int = Query(14, ge=1, le=90),
+    date_from: Optional[date] = Query(None, description="First day of a custom range (clinic-local, inclusive)"),
+    date_to: Optional[date] = Query(None, description="Last day of a custom range (clinic-local, inclusive)"),
     db: AsyncSession = Depends(get_db),
     _: User = Depends(get_current_user),
 ) -> Dict:
-    """Everything the dashboard shows, in one request. "Today" and the trend use clinic-local dates."""
+    """Everything the dashboard shows, in one request. "Today" and the trend use clinic-local dates.
+
+    The period is either the last `days` days up to today, or `date_from`..`date_to` (both inclusive)."""
     now_utc = datetime.utcnow()
     today = _local(now_utc).date()
-    since_utc = datetime.combine(today - timedelta(days=days - 1), datetime.min.time()) - timedelta(
-        minutes=settings.clinic_utc_offset_minutes
-    )
+    if date_from or date_to:
+        first = date_from or date_to
+        last = date_to or date_from
+        if last < first:
+            raise HTTPException(status_code=400, detail="date_to must be on or after date_from")
+        if (last - first).days >= 366:
+            raise HTTPException(status_code=400, detail="The range can be at most 366 days")
+    else:
+        first, last = today - timedelta(days=days - 1), today
+    days = (last - first).days + 1
+    offset = timedelta(minutes=settings.clinic_utc_offset_minutes)
+    since_utc = datetime.combine(first, datetime.min.time()) - offset
+    until_utc = datetime.combine(last + timedelta(days=1), datetime.min.time()) - offset
 
     async def count(stmt) -> int:
         return (await db.execute(stmt)).scalar() or 0
@@ -46,15 +60,14 @@ async def dashboard(
                 CallLog.created_at, CallLog.intent, CallLog.language, CallLog.booking_status, CallLog.status,
                 CallLog.duration_seconds, CallLog.next_action,
             )
-            .where(CallLog.created_at >= since_utc)
+            .where(CallLog.created_at >= since_utc, CallLog.created_at < until_utc)
         )
     ).all()
 
-    trend = {today - timedelta(days=offset): {"calls": 0, "requests": 0} for offset in range(days)}
-    hourly = {h: {"calls": 0, "requests": 0} for h in range(24)}  # today only, used when days == 1
+    trend = {last - timedelta(days=offset): {"calls": 0, "requests": 0} for offset in range(days)}
+    hourly = {h: {"calls": 0, "requests": 0} for h in range(24)}  # the last day only, used when days == 1
     intents: Counter = Counter()
     languages: Counter = Counter()
-    calls_today = 0
     durations = []
     hours: Counter = Counter()
     conversations = 0  # calls where the caller actually talked to Maya
@@ -73,8 +86,7 @@ async def dashboard(
             trend[day]["calls"] += 1
             if booking_status in ("pending", "confirmed"):
                 trend[day]["requests"] += 1
-        if day == today:
-            calls_today += 1
+        if day == last:
             hour = _local(created_at).hour
             hourly[hour]["calls"] += 1
             if booking_status in ("pending", "confirmed"):
@@ -86,25 +98,27 @@ async def dashboard(
         if duration and status in ("completed", "transferred"):
             durations.append(duration)
 
-    follow_ups_period = await count(select(func.count(FollowUp.id)).where(FollowUp.created_at >= since_utc))
+    follow_ups_period = await count(select(func.count(FollowUp.id)).where(FollowUp.created_at >= since_utc, FollowUp.created_at < until_utc))
     busiest = hours.most_common(1)[0][0] if hours else None
 
+    today_utc = datetime.combine(today, datetime.min.time()) - offset
+    calls_today = await count(select(func.count(CallLog.id)).where(CallLog.created_at >= today_utc))
     total_calls = await count(select(func.count(CallLog.id)))
     live_calls = await count(select(func.count(CallLog.id)).where(CallLog.status == "in-progress"))
     # Appointment requests that came in during the period, by their current status
     pending_appointments = await count(
-        select(func.count(Appointment.id)).where(Appointment.status == STATUS_PENDING, Appointment.created_at >= since_utc)
+        select(func.count(Appointment.id)).where(Appointment.status == STATUS_PENDING, Appointment.created_at >= since_utc, Appointment.created_at < until_utc)
     )
     confirmed_upcoming = await count(
-        select(func.count(Appointment.id)).where(Appointment.status == STATUS_CONFIRMED, Appointment.created_at >= since_utc)
+        select(func.count(Appointment.id)).where(Appointment.status == STATUS_CONFIRMED, Appointment.created_at >= since_utc, Appointment.created_at < until_utc)
     )
-    requests_period = await count(select(func.count(Appointment.id)).where(Appointment.created_at >= since_utc))
+    requests_period = await count(select(func.count(Appointment.id)).where(Appointment.created_at >= since_utc, Appointment.created_at < until_utc))
     # Open follow-ups raised during the period, counted like the Follow-ups page:
     # one row per call (all tasks from the same call count once)
     open_rows = (
         await db.execute(
             select(FollowUp.id, FollowUp.call_log_id, FollowUp.priority).where(
-                FollowUp.status == FOLLOWUP_PENDING, FollowUp.created_at >= since_utc
+                FollowUp.status == FOLLOWUP_PENDING, FollowUp.created_at >= since_utc, FollowUp.created_at < until_utc
             )
         )
     ).all()
@@ -123,6 +137,8 @@ async def dashboard(
 
     return {
         "days": days,
+        "date_from": first.isoformat(),
+        "date_to": last.isoformat(),
         "calls_today": calls_today,
         "calls_period": calls_period,
         "total_calls": total_calls,
@@ -152,6 +168,6 @@ async def dashboard(
             {"date": day.isoformat(), "calls": trend[day]["calls"], "requests": trend[day]["requests"]}
             for day in sorted(trend)
         ],
-        # Today's calls by clinic-local hour (0-23)
+        # Calls on the last day of the period by clinic-local hour (0-23)
         "hourly": [{"hour": h, "calls": v["calls"], "requests": v["requests"]} for h, v in hourly.items()],
     }

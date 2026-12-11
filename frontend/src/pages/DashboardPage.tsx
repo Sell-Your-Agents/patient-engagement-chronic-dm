@@ -7,102 +7,164 @@ import { PageHeader, Kpi, Panel, Loader, ErrorState, EmptyState, Avatar, formatT
 import { useAppointments } from '../hooks/useAppointments'
 import { AppointmentStatusBadge, IntentBadge, BookingBadge, localISODate } from '../components/clinic'
 
-/** Dashboard time ranges (in days, counted back from today, clinic-local). */
+/** Preset dashboard ranges (in days, counted back from today, clinic-local), plus a custom From–To range. */
 const RANGES = [
   { days: 1, label: 'Today' },
   { days: 7, label: 'Last 7 days' },
   { days: 30, label: 'Last 30 days' },
 ] as const
 type RangeDays = (typeof RANGES)[number]['days']
+type RangeState = { kind: 'preset'; days: RangeDays } | { kind: 'custom'; from: string; to: string }
 const RANGE_KEY = 'dashboard-range'
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/
 
-/** "today" / "the last 7 days", for hints and subtitles. */
-const rangeText = (days: number) => (days === 1 ? 'today' : `the last ${days} days`)
+const todayISO = () => localISODate(new Date())
 
-function readRange(): RangeDays {
+function readRange(): RangeState {
   try {
-    const n = Number(localStorage.getItem(RANGE_KEY))
-    if (RANGES.some((r) => r.days === n)) return n as RangeDays
+    const raw = localStorage.getItem(RANGE_KEY) || ''
+    const n = Number(raw)
+    if (RANGES.some((r) => r.days === n)) return { kind: 'preset', days: n as RangeDays }
+    const saved = JSON.parse(raw)
+    if (saved?.kind === 'custom' && ISO_DAY.test(saved.from) && ISO_DAY.test(saved.to) && saved.from <= saved.to) {
+      return { kind: 'custom', from: saved.from, to: saved.to }
+    }
   } catch {
-    /* storage unavailable: use the default */
+    /* storage unavailable or old value: use the default */
   }
-  return 7
+  return { kind: 'preset', days: 7 }
+}
+
+/** "11 Dec" (with the year when it is not this year). */
+function shortDate(iso: string) {
+  const d = new Date(`${iso}T00:00:00`)
+  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' })
+}
+
+/** The period as a label: "today", "last 7 days", "11 Dec", "1 Dec – 5 Dec". */
+function periodLabel(d: { days: number; date_from: string; date_to: string }) {
+  if (d.date_to === todayISO()) return d.days === 1 ? 'today' : `last ${d.days} days`
+  return d.days === 1 ? shortDate(d.date_from) : `${shortDate(d.date_from)} – ${shortDate(d.date_to)}`
+}
+
+/** The period inside a sentence: "today", "in the last 7 days", "on 11 Dec", "from 1 Dec to 5 Dec". */
+function periodWhen(d: { days: number; date_from: string; date_to: string }) {
+  if (d.date_to === todayISO()) return d.days === 1 ? 'today' : `in the last ${d.days} days`
+  return d.days === 1 ? `on ${shortDate(d.date_from)}` : `from ${shortDate(d.date_from)} to ${shortDate(d.date_to)}`
+}
+
+/** Period picker: a preset, or Custom range with From and To dates (To can never be before From). */
+function RangePicker({ value, onChange }: { value: RangeState; onChange: (r: RangeState) => void }) {
+  const today = todayISO()
+  const pick = (v: string) => {
+    if (v === 'custom') {
+      onChange(value.kind === 'custom' ? value : { kind: 'custom', from: today, to: today })
+    } else {
+      onChange({ kind: 'preset', days: Number(v) as RangeDays })
+    }
+  }
+  const setFrom = (from: string) => {
+    if (!ISO_DAY.test(from) || value.kind !== 'custom') return
+    // Moving From past To drags To along, so the range is never backwards
+    onChange({ kind: 'custom', from, to: value.to < from ? from : value.to })
+  }
+  const setTo = (to: string) => {
+    if (!ISO_DAY.test(to) || value.kind !== 'custom' || to < value.from) return
+    onChange({ kind: 'custom', from: value.from, to })
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <select
+        className="field !h-[42px] !w-auto font-bold"
+        value={value.kind === 'preset' ? value.days : 'custom'}
+        onChange={(e) => pick(e.target.value)}
+        aria-label="Dashboard period"
+        title="Period shown on the dashboard (Latest calls always shows the newest calls)"
+      >
+        {RANGES.map((r) => (
+          <option key={r.days} value={r.days}>
+            {r.label}
+          </option>
+        ))}
+        <option value="custom">Custom range</option>
+      </select>
+      {value.kind === 'custom' && (
+        <>
+          <label className="flex items-center gap-1.5 text-[13px] font-semibold text-ink-soft">
+            From
+            <input type="date" className="field !h-[42px] !w-auto" value={value.from} onChange={(e) => setFrom(e.target.value)} aria-label="From date" />
+          </label>
+          <label className="flex items-center gap-1.5 text-[13px] font-semibold text-ink-soft">
+            To
+            <input type="date" className="field !h-[42px] !w-auto" value={value.to} min={value.from} onChange={(e) => setTo(e.target.value)} aria-label="To date" />
+          </label>
+        </>
+      )}
+    </div>
+  )
 }
 
 export function DashboardPage() {
-  const [days, setDaysState] = useState<RangeDays>(readRange)
-  const setDays = (d: RangeDays) => {
-    setDaysState(d)
+  const [range, setRangeState] = useState<RangeState>(readRange)
+  const setRange = (r: RangeState) => {
+    setRangeState(r)
     try {
-      localStorage.setItem(RANGE_KEY, String(d))
+      localStorage.setItem(RANGE_KEY, r.kind === 'preset' ? String(r.days) : JSON.stringify(r))
     } catch {
       /* not remembered: fine */
     }
   }
-  const { data, isLoading, error, refetch } = useDashboard(days)
+  const { data, isLoading, error, refetch } = useDashboard(range.kind === 'preset' ? range.days : { date_from: range.from, date_to: range.to })
   const { data: info } = useClinicInfo()
 
   if (isLoading) return <Loader text="Loading dashboard…" variant="dashboard" />
   if (error || !data) return <ErrorState text="Could not load the dashboard" onRetry={() => refetch()} />
 
-  const period = rangeText(data.days)
+  const when = periodWhen(data)
+  const label = periodLabel(data)
+  const endsToday = data.date_to === todayISO()
+  const todayOnly = endsToday && data.days === 1
   const pendingNote =
     info?.appointment_integration === 'none' ? 'No clinic booking system connected: staff confirms every request' : 'Pending until staff confirms'
 
   return (
     <div>
-      <PageHeader
-        title="Dashboard"
-        tools={
-          <select
-            className="field !h-[42px] !w-auto font-bold"
-            value={days}
-            onChange={(e) => setDays(Number(e.target.value) as RangeDays)}
-            aria-label="Dashboard period"
-            title="Period shown on the dashboard (Latest calls always shows the newest calls)"
-          >
-            {RANGES.map((r) => (
-              <option key={r.days} value={r.days}>
-                {r.label}
-              </option>
-            ))}
-          </select>
-        }
-      />
+      <PageHeader title="Dashboard" tools={<RangePicker value={range} onChange={setRange} />} />
 
+      {/* Scorecards are read-only: they do not link anywhere */}
       <div className="grid g4 mb-3.5">
         <Kpi
           label="Inquiries"
           value={data.pending_follow_ups}
-          hint={data.urgent_follow_ups ? `${data.urgent_follow_ups} urgent: call now` : `People to call back · raised ${period}`}
+          hint={data.urgent_follow_ups ? `${data.urgent_follow_ups} urgent: call now` : `People to call back · raised ${when}`}
           icon={data.urgent_follow_ups ? 'alert' : 'phoneCall'}
           tone={data.urgent_follow_ups ? 'bad' : 'warn'}
           valueTone={data.urgent_follow_ups ? 'bad' : undefined}
-          to="/follow-ups"
         />
-        <Kpi label="Pending appointments" value={data.pending_appointments} hint={`Requested ${period} · ${pendingNote}`} icon="calendar" tone="violet" to="/appointments" />
-        <Kpi label="Confirmed appointments" value={data.confirmed_upcoming} hint={`Requested ${period} and confirmed by staff`} icon="checkCircle" tone="ok" to="/appointments" />
+        <Kpi label="Pending appointments" value={data.pending_appointments} hint={`Requested ${when} · ${pendingNote}`} icon="calendar" tone="violet" />
+        <Kpi label="Confirmed appointments" value={data.confirmed_upcoming} hint={`Requested ${when} and confirmed by staff`} icon="checkCircle" tone="ok" />
         <Kpi
           label="Inbound Calls"
-          value={data.days === 1 ? data.calls_today : data.calls_period}
+          value={data.calls_period}
           hint={
             data.live_calls
               ? `${data.live_calls} in progress now`
-              : data.days === 1
+              : todayOnly
                 ? 'Today'
-                : `In ${period} · ${data.calls_today} today`
+                : endsToday
+                  ? `In the last ${data.days} days · ${data.calls_today} today`
+                  : when.charAt(0).toUpperCase() + when.slice(1)
           }
           icon="phoneIncoming"
           tone="a"
-          to="/calls"
         />
       </div>
 
-      {/* Row 2: schedule for the period | calls per day (per hour for today) */}
+      {/* Row 2: schedule for the period | calls per day (per hour for a single day) */}
       <div className="grid g2 mb-3.5">
-        <Schedule days={data.days} />
+        <Schedule from={data.date_from} to={data.date_to} />
         <Panel
-          title={data.days === 1 ? 'Calls per hour · today' : `Calls per day · last ${data.days} days`}
+          title={data.days === 1 ? `Calls per hour · ${label}` : `Calls per day · ${label}`}
           subtitle={`${data.calls_period} calls · ${data.appointment_requests_period} appointment requests (${data.request_rate}% of calls)`}
         >
           <CallsChart data={data} />
@@ -111,8 +173,8 @@ export function DashboardPage() {
 
       {/* Row 3: why people called | the latest ten calls */}
       <div className="grid g2">
-        <Panel title="Patient Inquiries" subtitle={`Why people called · ${period}`}>
-          <ShareBars counts={data.intents} labels={INTENT_LABELS} empty="No calls yet" days={data.days} />
+        <Panel title="Patient Inquiries" subtitle={`Why people called · ${label}`}>
+          <ShareBars counts={data.intents} labels={INTENT_LABELS} empty="No calls yet" days={endsToday ? data.days : 0} />
           <div className="mx-4 mb-4 border-t border-line-soft pt-3">
             <div className="lbl mb-2">Languages</div>
             {Object.keys(data.languages).length === 0 ? (
@@ -141,32 +203,32 @@ export function DashboardPage() {
 }
 
 /** Appointments in the period by time (pending requests with a slot, confirmed and completed); scrolls when long. */
-function Schedule({ days }: { days: number }) {
-  const today = new Date()
-  const from = new Date(today)
-  from.setDate(today.getDate() - (days - 1))
-  const tomorrow = new Date(today)
-  tomorrow.setDate(today.getDate() + 1)
-  const { data, isLoading } = useAppointments({ date_from: localISODate(from), date_to: localISODate(tomorrow) })
+function Schedule({ from, to }: { from: string; to: string }) {
+  const dayAfter = new Date(`${to}T00:00:00`)
+  dayAfter.setDate(dayAfter.getDate() + 1)
+  const days = Math.round((dayAfter.getTime() - new Date(`${from}T00:00:00`).getTime()) / 86400000)
+  const period = { days, date_from: from, date_to: to }
+  const { data, isLoading } = useAppointments({ date_from: from, date_to: localISODate(dayAfter) })
   const items = (data || [])
     .filter((a) => a.start_at && a.status !== 'cancelled')
     .sort((x, y) => (x.start_at! < y.start_at! ? -1 : 1))
   const doctors = new Set(items.map((a) => a.doctor_id)).size
   const dot: Record<string, string> = { completed: 'var(--ok)', confirmed: 'var(--accent)', pending: 'var(--warn)' }
   const multiDay = days > 1
+  const todayOnly = !multiDay && to === todayISO()
   const dayLabel = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
 
   return (
     <Panel
       className="flex min-w-0 flex-col"
-      title={multiDay ? `Schedule · last ${days} days` : "Today's schedule"}
+      title={todayOnly ? "Today's schedule" : `Schedule · ${periodLabel(period)}`}
       subtitle={
         items.length ? (
           <Link to="/appointments" search={{ from: 'dashboard' }} className={LINK} title="Open Appointments">
             {items.length} Appointment{items.length === 1 ? '' : 's'} Scheduled with {doctors} Doctor{doctors === 1 ? '' : 's'}
           </Link>
         ) : (
-          `No appointments ${rangeText(days)}`
+          `No appointments ${periodWhen(period)}`
         )
       }
       right={
@@ -176,7 +238,7 @@ function Schedule({ days }: { days: number }) {
       }
     >
       {isLoading ? null : items.length === 0 ? (
-        <EmptyState icon="calendar" text={multiDay ? `Nothing booked in ${rangeText(days)}.` : 'Nothing booked for today yet.'} />
+        <EmptyState icon="calendar" text={todayOnly ? 'Nothing booked for today yet.' : `Nothing booked ${periodWhen(period)}.`} />
       ) : (
         <div className="max-h-[300px] overflow-y-auto px-4 pb-4">
           {items.map((a) => (
@@ -279,10 +341,11 @@ function CallsChart({ data }: { data: DashboardData }) {
   const hourLabel = (h: number) => `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}`
   const dayLabel = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
   const weekday = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { weekday: 'short' })
-  // Bars: one per hour of today, or one per day of the period
+  const dayName = data.date_to === todayISO() ? 'Today' : `${weekday(data.date_to)} ${dayLabel(data.date_to)}`
+  // Bars: one per hour of a single day, or one per day of the period
   const bars =
     data.days === 1 && data.hourly
-      ? data.hourly.map((h) => ({ key: String(h.hour), label: hourLabel(h.hour), long: `Today ${hourLabel(h.hour)}`, calls: h.calls, requests: h.requests }))
+      ? data.hourly.map((h) => ({ key: String(h.hour), label: hourLabel(h.hour), long: `${dayName} ${hourLabel(h.hour)}`, calls: h.calls, requests: h.requests }))
       : data.trend.map((d) => ({ key: d.date, label: dayLabel(d.date), long: `${weekday(d.date)} ${dayLabel(d.date)}`, calls: d.calls, requests: d.requests }))
   const max = Math.max(1, ...bars.map((d) => d.calls))
   const ticks = max <= 4 ? Array.from({ length: max + 1 }, (_, i) => i) : [0, Math.round(max / 2), max]
@@ -311,7 +374,7 @@ function CallsChart({ data }: { data: DashboardData }) {
             </span>
           ))}
         </div>
-        <div className="relative flex flex-1 items-end gap-[2px] border-b border-line" role="img" aria-label={data.days === 1 ? 'Calls per hour today' : `Calls per day for the last ${data.days} days`}>
+        <div className="relative flex flex-1 items-end gap-[2px] border-b border-line" role="img" aria-label={data.days === 1 ? `Calls per hour · ${dayName}` : `Calls per day · ${periodLabel(data)}`}>
           {ticks.slice(1).map((t) => (
             <div key={t} className="pointer-events-none absolute inset-x-0 border-t border-dashed border-line-soft" style={{ bottom: `${(t / max) * 100}%` }} />
           ))}
@@ -367,7 +430,8 @@ function ShareBars({ counts, labels, empty, days }: { counts: Record<string, num
   const rank = (key: string) => (key === 'other' ? 999 : INTENT_ORDER.indexOf(key) === -1 ? 998 : INTENT_ORDER.indexOf(key))
   const rows = Object.entries(counts).sort((a, b) => rank(a[0]) - rank(b[0]) || b[1] - a[1])
   const total = rows.reduce((sum, [, n]) => sum + n, 0)
-  const range = days <= 1 ? 'today' : days <= 7 ? '7d' : days <= 30 ? '30d' : 'all'
+  // days = 0: a custom range not ending today, which Call Records cannot filter by, so it opens all calls
+  const range = days === 1 ? 'today' : days >= 2 && days <= 7 ? '7d' : days >= 2 && days <= 30 ? '30d' : 'all'
   if (!total) return <div className="px-4 pb-5 text-[13px] text-ink-muted">{empty}</div>
   return (
     <div className="space-y-1 px-2 pb-4">
