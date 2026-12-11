@@ -333,8 +333,10 @@ class ApiClient {
   }
 
   // Dashboard
-  async getDashboard(days = 14) {
-    const response = await this.client.get('/analytics/dashboard', { params: { days } })
+  /** Last `days` days up to today, or a custom clinic-local date range (YYYY-MM-DD, both inclusive). */
+  async getDashboard(range: number | { date_from: string; date_to: string } = 14) {
+    const params = typeof range === 'number' ? { days: range } : range
+    const response = await this.client.get('/analytics/dashboard', { params })
     return response.data
   }
 
