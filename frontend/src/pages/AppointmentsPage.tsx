@@ -151,6 +151,8 @@ export function AppointmentsPage() {
   const [creating, setCreating] = useState(false)
   // A row opened from a link (Call Records, notifications): briefly highlighted
   const [flash, setFlash] = useState<number | null>(null)
+  // An appointment opened from a link: once its list is on screen, go to the page it is on and scroll to it
+  const [jumpTo, setJumpTo] = useState<number | null>(null)
 
   const { data: all, isLoading, error, refetch } = useAppointments()
   const { data: doctors } = useDoctors()
@@ -213,14 +215,23 @@ export function AppointmentsPage() {
     setDoctorId('')
     setPatientId(null)
     setQ('')
-    const own = own_tab === 'cancel' ? all : all.filter((x) => tabOf(x, localISODate(new Date())) === own_tab)
-    // After the list has switched (which resets to page 1), go to the page this appointment is on
-    window.setTimeout(() => setPage(Math.floor(Math.max(0, own.findIndex((x) => x.id === a.id)) / PAGE_SIZE) + 1), 0)
     setExpanded(a.id)
     setFlash(a.id)
-    window.setTimeout(() => document.getElementById(`appt-${a.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 150)
+    setJumpTo(a.id)
     window.setTimeout(() => setFlash(null), 2400)
   }, [target, all]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Runs after the list has switched to the appointment's tab (and after "back to page 1" above), so the page set
+  // here wins. The position comes from the sorted list on screen, so the right page is opened whatever the page size.
+  useEffect(() => {
+    if (jumpTo === null || !all) return
+    const i = shown.findIndex((x) => x.id === jumpTo)
+    setJumpTo(null)
+    if (i === -1) return
+    setPage(Math.floor(i / PAGE_SIZE) + 1)
+    const id = jumpTo
+    window.setTimeout(() => document.getElementById(`appt-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 150)
+  }, [jumpTo, all, tab, doctorId, patientId, q, PAGE_SIZE]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const done = (msg: string, who: string) => ({
     onSuccess: () => toast.success(msg, who),

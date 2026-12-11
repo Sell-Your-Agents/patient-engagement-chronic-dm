@@ -4,6 +4,9 @@ import { apiClient } from '../lib/apiClient'
 /** Everything the dashboard shows (GET /api/analytics/dashboard). */
 export interface DashboardData {
   days: number
+  /** The period shown, clinic-local YYYY-MM-DD, both inclusive */
+  date_from: string
+  date_to: string
   calls_today: number
   calls_period: number
   total_calls: number
@@ -36,10 +39,11 @@ export interface DashboardData {
   }
 }
 
-export function useDashboard(days = 14) {
+/** `range`: the last N days up to today, or a custom clinic-local date range (both days inclusive). */
+export function useDashboard(range: number | { date_from: string; date_to: string } = 14) {
   return useQuery({
-    queryKey: ['dashboard', days],
-    queryFn: async () => (await apiClient.getDashboard(days)) as DashboardData,
+    queryKey: ['dashboard', range],
+    queryFn: async () => (await apiClient.getDashboard(range)) as DashboardData,
     refetchInterval: 60000,
     placeholderData: (prev) => prev, // keep the old numbers on screen while a new range loads
   })
