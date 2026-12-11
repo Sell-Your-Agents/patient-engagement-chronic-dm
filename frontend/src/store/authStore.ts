@@ -68,6 +68,12 @@ export const useAuthStore = create<AuthState>((set) => ({
 
   logout: () => {
     apiClient.clearToken()
+    try {
+      // The next sign-in starts the dashboard on its default range (last 7 days)
+      localStorage.removeItem('dashboard-range')
+    } catch {
+      /* storage unavailable: nothing to clear */
+    }
     set({
       user: null,
       isAuthenticated: false,

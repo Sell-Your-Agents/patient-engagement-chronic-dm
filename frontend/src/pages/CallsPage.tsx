@@ -67,7 +67,7 @@ export function CallsPage() {
     intent: "",
     language: "",
     booking: "",
-    range: (search.range || "all") as Range,
+    range: (search.range || "7d") as Range,
     // Opened from another page (Search): a back button returns there, also after looking at a call
     from: search.from as From | undefined,
   });
@@ -83,7 +83,7 @@ export function CallsPage() {
   useEffect(() => {
     if (!search.intent && !search.range && !search.q) return;
     set("intent", search.intent || "");
-    set("range", search.range || "all");
+    set("range", search.range || "7d");
     set("page", 1);
     if (search.q) {
       set("q", search.q);
@@ -144,11 +144,11 @@ export function CallsPage() {
   const total = data?.total || 0;
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   // Filters inside the panel that are not at their default
-  const activeFilters = [range !== "all", !!intent, !!language].filter(
+  const activeFilters = [range !== "7d", !!intent, !!language].filter(
     Boolean,
   ).length;
   const clearFilters = () => {
-    setRange("all");
+    setRange("7d");
     setIntent("");
     setLanguage("");
   };
