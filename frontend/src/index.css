@@ -2543,6 +2543,7 @@ table.t.fu tr.fu-closed .fu-prio {
   background: var(--accent-bg);
 }
 .appt-notes {
+  container-type: inline-size;
   background: var(--card);
   border: 1px solid var(--accent-line);
   border-radius: 12px;
@@ -2943,6 +2944,17 @@ a.hist-chip:hover {
   overflow-wrap: anywhere;
 }
 @media (max-width: 860px) {
+  .appt-notes-top {
+    grid-template-columns: 1fr;
+  }
+  .appt-notes-aside {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+}
+
+/* Narrow containers (calendar side panel): stack details above history */
+@container (max-width: 760px) {
   .appt-notes-top {
     grid-template-columns: 1fr;
   }

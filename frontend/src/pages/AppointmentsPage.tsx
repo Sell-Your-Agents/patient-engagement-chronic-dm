@@ -702,7 +702,7 @@ function AppointmentNotes({ a, doctorHours }: { a: Appointment; doctorHours: str
       <div className="appt-notes-top">
         <div className="min-w-0 p-4">
           <span className="lbl mb-2 block">Appointment details</span>
-          <div className="grid grid-cols-[160px_minmax(0,1fr)] gap-x-3 gap-y-1 text-[13.5px] leading-snug">
+          <div className="grid grid-cols-[minmax(110px,160px)_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-[13.5px] leading-snug">
             {facts
               .filter(([, v]) => v)
               .map(([k, v]) => (
