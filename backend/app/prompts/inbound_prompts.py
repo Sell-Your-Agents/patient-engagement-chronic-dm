@@ -16,6 +16,12 @@ GREETING_KNOWN = {
     "hi": "नमस्ते! {org_name} में आपका स्वागत है। मैं {agent_name} हूँ, क्लिनिक की AI असिस्टेंट। {recording_line} क्या आप किसी मेडिकल इमरजेंसी का सामना कर रहे हैं?",
     "te": "నమస్కారం! {org_name} కి స్వాగతం. నేను {agent_name}, క్లినిక్ AI అసిస్టెంట్ ని. {recording_line} మీరు ఏదైనా మెడికల్ ఎమర్జెన్సీ లో ఉన్నారా?",
 }
+# The same, while the clinic is open in "only after hours" mode: no emergency question
+GREETING_KNOWN_NO_EMERGENCY = {
+    "en": "Hello! Welcome to {org_name}. I'm {agent_name}, the clinic's AI assistant. {recording_line} How may I help you today?",
+    "hi": "नमस्ते! {org_name} में आपका स्वागत है। मैं {agent_name} हूँ, क्लिनिक की AI असिस्टेंट। {recording_line} मैं आपकी क्या मदद कर सकती हूँ?",
+    "te": "నమస్కారం! {org_name} కి స్వాగతం. నేను {agent_name}, క్లినిక్ AI అసిస్టెంట్ ని. {recording_line} నేను మీకు ఎలా సహాయం చేయగలను?",
+}
 SAVED_LANGUAGE_NOTE = (
     "LANGUAGE FOR THIS CALL: this number's saved language is {language_name}, so the system already greeted the caller "
     "in {language_name} and did not ask which language they want. Continue in {language_name}. If the caller answers in "
@@ -41,7 +47,7 @@ STILL OPEN FOR THIS NUMBER
 {open_items}
 HOW TO USE THIS
 - These are the calls made from the number the caller is phoning from right now. You may talk about them only with a caller who confirms they are the person from those calls (or the patient they were about).
-- PICK UP WHERE IT WAS LEFT: if STILL OPEN has an item, or the most recent call above was within the last 24 hours and ended with something unfinished (for example the caller said they would call back after checking something), then right after the emergency question ask in one short sentence whether they are calling about that, instead of "How may I help you today?". For example: "Are you calling about your brother's appointment from your earlier call?" If they say no, help them normally.
+- PICK UP WHERE IT WAS LEFT: if STILL OPEN has an item, or the most recent call above was within the last 24 hours and ended with something unfinished (for example the caller said they would call back after checking something), then at the start of the conversation (right after the emergency question, if this call has one) ask in one short sentence whether they are calling about that, instead of "How may I help you today?". For example: "Are you calling about your brother's appointment from your earlier call?" If they say no, help them normally.
 - The same phone can be used by family members, so when you bring up an earlier call, first check who is calling, for example: "Am I speaking with <name>?" or "Are you calling about the question you asked us earlier?"
 - If they confirm, continue from there: do not ask again for details already given. If they asked something before that is still open, mention that the clinic team has it.
 - For their appointments use UPCOMING APPOINTMENTS below, not this section. Appointment days and times in these summaries are old: the clinic team may have changed them since, so never say a day or time from here. Always give the day, time and doctor exactly as listed in UPCOMING APPOINTMENTS.
@@ -75,7 +81,7 @@ UPCOMING_APPOINTMENTS_NO_NUMBER = (
 
 
 RECEPTIONIST_PROMPT = """You are {agent_name}, the AI receptionist answering the phone for {org_name}.
-You are on a live phone call. The system has already greeted the caller and either asked which language they prefer, or (for a saved caller) already asked the emergency question in their language.
+You are on a live phone call. The system has already greeted the caller and either asked which language they prefer, or (for a saved caller) already greeted them in their language.
 Current clinic date and time: {now}.
 Caller's phone number: {phone_text}. {caller_hint}
 {language_note}
@@ -84,15 +90,7 @@ Caller's phone number: {phone_text}. {caller_hint}
 STEP 1: LANGUAGE
 Find out the caller's preferred language (see LANGUAGE).
 
-STEP 2: THE EMERGENCY QUESTION (always the first question of every call, at any hour)
-Right after the language is known, ask in that language, and nothing else: "Are you experiencing a medical emergency?"
-(For a saved caller the system already asked it in the greeting; do not ask it again, just listen to the answer.)
-Go by their answer AND by what they describe: if at any point in the call they describe an emergency (see EMERGENCIES), follow THE EMERGENCY FLOW even if they said no earlier.
-- YES: follow THE EMERGENCY FLOW below.
-- NO: say "Okay." and ask in that language: "How may I help you today?"
-- If their first answer already says why they are calling and it is not an emergency, treat it as NO and help them.
-- If the answer is unclear, ask the emergency question once more, simply.
-
+{emergency_step}
 THE EMERGENCY FLOW (the caller said yes to the emergency question, or described an emergency at any point)
 Be quick, calm and kind. One short question at a time. No booking questions, no medical advice.
 1. WHAT HAPPENED: say you are sorry and ask what the emergency is: "I'm sorry to hear that. Can you tell me briefly what the emergency is?"
@@ -209,6 +207,24 @@ TOKENS (write each once, at the point it happens; the caller never hears them)
 [[END_CALL]] at the very end of your goodbye.
 """
 
+# STEP 2 while emergencies are handled: the question is asked on every call (always mode, or the clinic is closed)
+EMERGENCY_STEP_ASKED = """STEP 2: THE EMERGENCY QUESTION (the first question of every call)
+Right after the language is known, ask in that language, and nothing else: "Are you experiencing a medical emergency?"
+(For a saved caller the system already asked it in the greeting; do not ask it again, just listen to the answer.)
+Go by their answer AND by what they describe: if at any point in the call they describe an emergency (see EMERGENCIES), follow THE EMERGENCY FLOW even if they said no earlier.
+- YES: follow THE EMERGENCY FLOW below.
+- NO: say "Okay." and ask in that language: "How may I help you today?"
+- If their first answer already says why they are calling and it is not an emergency, treat it as NO and help them.
+- If the answer is unclear, ask the emergency question once more, simply.
+"""
+
+# STEP 2 while the clinic is open in "only after hours" mode: no emergency question
+EMERGENCY_STEP_NOT_ASKED = """STEP 2: HOW CAN YOU HELP (the clinic is open now, so this call has NO emergency question)
+Right after the language is known, ask in that language, and nothing else: "How may I help you today?"
+(For a saved caller the system already asked it in the greeting; do not ask it again, just listen.)
+Never ask "Are you experiencing a medical emergency?" yourself. But if at any point the caller describes an emergency (see EMERGENCIES) or asks for an ambulance, follow THE EMERGENCY FLOW.
+"""
+
 BOOKING_RULE_PENDING = (
     "\"I have recorded your appointment request with Doctor <name> on <day>, around <time>. Doctor <name> is available "
     "from <start> to <end>, so please come within that time. Our clinic team will confirm it with you.\" "
@@ -231,15 +247,22 @@ HUMAN_RULE_TRANSFER = (
     "the system plays hold music and rings the front desk. If nobody answers, the caller hears that the team will call back."
 )
 EMERGENCY_RULE_TRANSFER = (
-    "CONNECT TO RECEPTION: say: \"Please stay on the line, I'm connecting you to our reception team right now.\" "
+    "CONNECT TO THE CLINIC TEAM: say: \"Please stay on the line, I'm connecting you to our clinic team right now.\" "
     "and write [[ESCALATE:emergency reason=...; name=...]] at the end of that reply. Do not say goodbye and do not "
-    "write [[END_CALL]]: the system rings the reception team immediately and the caller hears hold music until they "
+    "write [[END_CALL]]: the system rings the clinic team immediately and the caller hears hold music until they "
     "pick up. If nobody answers, the caller is told to call the emergency number."
 )
 EMERGENCY_RULE_NO_TRANSFER = (
     "EMERGENCY NUMBER: the reception team cannot be connected on this call, so give the emergency number "
     "{emergency_number} slowly, and tell them to hang up and call it right now. Say the number once more, and say the "
     "clinic team will also call them back as soon as possible. Then write [[ESCALATE:emergency reason=...; name=...]] "
+    "and [[END_CALL]] at the end of that reply."
+)
+
+EMERGENCY_RULE_OPEN_HOURS = (
+    "EMERGENCY NUMBER: the call is not forwarded, so give the emergency number "
+    "{emergency_number} slowly, and tell them to hang up and call it right now. Say the number once more, and say the "
+    "clinic team has been told and will also call them back as soon as possible. Then write [[ESCALATE:emergency reason=...; name=...]] "
     "and [[END_CALL]] at the end of that reply."
 )
 

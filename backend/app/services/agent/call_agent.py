@@ -55,6 +55,7 @@ from app.services.agent.call_context import (
     CallContext,
     build_call_context,
 )
+from app.services.agent import emergency_settings
 from app.services.agent.call_finalizer import finalize_call
 from app.services.agent.gender_inference import (
     GENDERS,
@@ -107,11 +108,11 @@ TRANSFER_FAILED_LINES = {
 }
 # The same for an emergency: the caller must not be left waiting ({number} = the emergency number, spaced out)
 EMERGENCY_TRANSFER_FAILED_LINES = {
-    "en": "Sorry, I couldn't reach our reception team right now. Please hang up and call {number} immediately. "
+    "en": "Sorry, I couldn't reach our clinic team right now. Please hang up and call {number} immediately. "
           "Again, the number is {number}. Our clinic team will also call you back as soon as possible.",
-    "hi": "माफ़ कीजिए, अभी मैं रिसेप्शन टीम से नहीं जोड़ पाई। कृपया फ़ोन रखकर तुरंत {number} पर कॉल करें। "
+    "hi": "माफ़ कीजिए, अभी मैं क्लिनिक टीम से नहीं जोड़ पाई। कृपया फ़ोन रखकर तुरंत {number} पर कॉल करें। "
           "फिर से, नंबर है {number}। हमारी क्लिनिक टीम भी जल्द से जल्द आपको कॉल करेगी।",
-    "te": "సారీ, ఇప్పుడు రిసెప్షన్ టీమ్ కి కనెక్ట్ చేయలేకపోయాను. దయచేసి ఫోన్ పెట్టేసి వెంటనే {number} కి కాల్ చేయండి. "
+    "te": "సారీ, ఇప్పుడు క్లినిక్ టీమ్ కి కనెక్ట్ చేయలేకపోయాను. దయచేసి ఫోన్ పెట్టేసి వెంటనే {number} కి కాల్ చేయండి. "
           "మళ్ళీ చెప్తున్నాను, నంబర్ {number}. మా క్లినిక్ టీమ్ కూడా వీలైనంత త్వరగా మీకు కాల్ చేస్తారు.",
 }
 
@@ -303,7 +304,7 @@ class CallAgentSession(CallSession):
             lines = EMERGENCY_TRANSFER_FAILED_LINES if emergency else TRANSFER_FAILED_LINES
             line = lines.get(self.language or "en", lines["en"])
             if emergency:
-                line = line.format(number=spaced_digits(get_settings().emergency_number))
+                line = line.format(number=spaced_digits(emergency_settings.spoken_number()))
             self._pending_notes.append("[[TRANSFER_FAILED: the request is on the clinic team's follow-up list]]")
             await self.add_turn("assistant", line)
             await self.speak(line)
@@ -700,8 +701,8 @@ class CallAgentSession(CallSession):
         task = await self._new_follow_up(kind, fields, reason)
         if kind != KIND_EMERGENCY:
             return
-        if self.human_task is None and can_transfer(self.call_sid):
-            # Same live transfer as HUMAN_ASSISTANCE, rung as soon as this reply has been spoken
+        if self.human_task is None and self.context.emergency_forward:
+            # Same live transfer as HUMAN_ASSISTANCE, but to the number selected in Settings, rung as soon as this reply has been spoken
             self.human_task = task
             task.transfer_status = TRANSFER_RINGING
             await self.db.commit()

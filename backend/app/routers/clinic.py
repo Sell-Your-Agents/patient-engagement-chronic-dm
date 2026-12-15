@@ -12,9 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.deps import get_current_user
 from app.config import get_settings
 from app.database import get_db
+from app.models.clinic_settings import CONTACT_CHOICES, CONTACT_DOCTOR, EMERGENCY_MODES, ClinicSettings
 from app.models.doctor import Doctor
 from app.models.knowledge import KNOWLEDGE_CATEGORIES, ClinicKnowledge
 from app.models.user import User
+from app.services.agent import emergency_settings
 from app.services.agent.context_shared import LANGUAGE_NAMES, offered_languages
 from app.services.scheduling.clinic_scheduling import clinic_now
 from app.services.voice.telephony import twilio_configured
@@ -45,7 +47,8 @@ def normalize_phone(raw: str) -> str:
 # ---------- Clinic info ----------
 
 @router.get("/info")
-async def clinic_info(_: User = Depends(get_current_user)) -> Dict:
+async def clinic_info(db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)) -> Dict:
+    await emergency_settings.load(db)
     return {
         "clinic_name": settings.clinic_name,
         "agent_name": settings.clinic_agent_name,
@@ -54,12 +57,87 @@ async def clinic_info(_: User = Depends(get_current_user)) -> Dict:
         "address": settings.clinic_address,
         "hours": settings.clinic_hours,
         "fees": settings.clinic_fees,
-        "emergency_number": settings.emergency_number,
+        "emergency_number": emergency_settings.spoken_number(),
         "languages": [{"code": code, "name": LANGUAGE_NAMES[code]} for code in offered_languages()],
         "appointment_integration": settings.appointment_integration,
         # Callers asking for a person are transferred live (phone calls only)
         "human_transfer": bool(settings.human_transfer_number) and twilio_configured(),
     }
+
+
+# ---------- Emergency handling ----------
+
+class HoursDay(BaseModel):
+    day: int = Field(ge=0, le=6)
+    open: bool
+    start: str
+    end: str
+
+    @field_validator("start", "end")
+    @classmethod
+    def _time(cls, value: str) -> str:
+        if not HHMM.match(value):
+            raise ValueError("Use HH:MM (24-hour)")
+        return value
+
+
+class EmergencySettingsIn(BaseModel):
+    emergency_mode: str
+    contact_choice: str
+    doctor_number: str = Field("", max_length=30)
+    emergency_number: str = Field("", max_length=30)
+    hours: List[HoursDay]
+
+
+def _emergency_settings_out(value: "emergency_settings.EmergencySettings") -> Dict:
+    hours = {h["day"]: h for h in (value.hours or emergency_settings.default_hours())}
+    return {
+        "emergency_mode": value.mode,
+        "contact_choice": value.contact_choice,
+        "doctor_number": value.doctor_number,
+        "emergency_number": value.emergency_number,
+        # What the agent tells callers when no emergency number is saved above (EMERGENCY_NUMBER in .env)
+        "default_emergency_number": settings.emergency_number,
+        "hours": [hours.get(day) or emergency_settings.default_hours()[day] for day in range(7)],
+        "is_open_now": emergency_settings.is_open(),
+        "saved": value.saved,
+    }
+
+
+@router.get("/emergency-settings")
+async def get_emergency_settings(db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)) -> Dict:
+    return _emergency_settings_out(await emergency_settings.load(db))
+
+
+@router.put("/emergency-settings")
+async def save_emergency_settings(
+    data: EmergencySettingsIn, db: AsyncSession = Depends(get_db), _: User = Depends(get_current_user)
+) -> Dict:
+    if data.emergency_mode not in EMERGENCY_MODES:
+        raise HTTPException(status_code=400, detail="Choose how emergencies are handled")
+    if data.contact_choice not in CONTACT_CHOICES:
+        raise HTTPException(status_code=400, detail="Choose the doctor number or the emergency number")
+    if sorted(h.day for h in data.hours) != list(range(7)):
+        raise HTTPException(status_code=400, detail="Give the opening hours for each day of the week")
+    for h in data.hours:
+        if h.open and h.start >= h.end:
+            raise HTTPException(status_code=400, detail="Closing time must be after opening time")
+    doctor_number = normalize_phone(data.doctor_number) if data.doctor_number.strip() else ""
+    emergency_number = normalize_phone(data.emergency_number) if data.emergency_number.strip() else ""
+    if data.contact_choice == CONTACT_DOCTOR and not doctor_number:
+        raise HTTPException(status_code=400, detail="Enter the doctor's number, or choose the emergency number")
+
+    row = await db.get(ClinicSettings, emergency_settings.SETTINGS_ROW_ID)
+    if row is None:
+        row = ClinicSettings(id=emergency_settings.SETTINGS_ROW_ID)
+        db.add(row)
+    row.emergency_mode = data.emergency_mode
+    row.contact_choice = data.contact_choice
+    row.doctor_number = doctor_number
+    row.emergency_number = emergency_number
+    row.hours = [h.model_dump() for h in sorted(data.hours, key=lambda h: h.day)]
+    await db.commit()
+    return _emergency_settings_out(await emergency_settings.load(db))
 
 
 # ---------- Doctors ----------

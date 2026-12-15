@@ -12,6 +12,7 @@ from app.config import get_settings
 from app.models.call_log import CallLog
 from app.models.patient import Patient
 from app.prompts.common_prompts import CLINIC_INFO, CORE_RULES, RECORDING_LINES
+from app.services.agent.emergency_settings import spoken_number
 from app.services.scheduling.clinic_scheduling import clinic_now
 
 logger = logging.getLogger(__name__)
@@ -49,6 +50,8 @@ class CallContext:
     patient: Optional[Patient] = None
     # Language to start in: None = ask the caller first
     language: Optional[str] = None
+    # An emergency on this call is put straight through to the selected number (see emergency_settings.py)
+    emergency_forward: bool = False
     extras: Dict[str, str] = field(default_factory=dict)
 
     @property
@@ -112,7 +115,7 @@ def shared_rules() -> str:
     core = CORE_RULES.format(
         agent_name=settings.clinic_agent_name,
         org_name=settings.clinic_name,
-        emergency_number=settings.emergency_number,
+        emergency_number=spoken_number(),
         ambulance_number=settings.ambulance_number,
         mental_health_helpline=settings.mental_health_helpline,
     )
@@ -122,7 +125,7 @@ def shared_rules() -> str:
         ("Phone", settings.clinic_phone),
         ("Opening hours", settings.clinic_hours),
         ("Consultation fees", settings.clinic_fees),
-        ("Emergency number", settings.emergency_number),
+        ("Emergency number", spoken_number()),
         ("Ambulance number", settings.ambulance_number),
     ]
     lines = "\n".join(f"- {label}: {value.strip()}" for label, value in facts if value and value.strip())
