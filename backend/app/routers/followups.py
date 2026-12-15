@@ -1,7 +1,7 @@
 """Follow-ups: the one list of people clinic staff must call back (emergencies, wants staff,
 couldn't answer, callbacks, appointment confirmations)."""
 from datetime import datetime
-from typing import List, Optional
+from typing import Dict, List, NamedTuple, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -20,7 +20,7 @@ from app.models.callback_schedule import (
     PRIORITY_URGENT,
     FollowUp,
 )
-from app.models.patient import Patient
+from app.models.patient import Patient, make_patient_code
 from app.models.user import User
 from app.routers.clinic import normalize_phone
 from app.services.agent.context_shared import lookup_caller
@@ -52,18 +52,27 @@ class FollowUpResponse(BaseModel):
     created_at: datetime
     # The name saved on the patient record (patient_name is the name as heard on the call)
     patient_saved_name: Optional[str] = None
+    # The patient's unique patient ID (PT-1003); null for callers not saved as a patient
+    patient_code: Optional[str] = None
 
 
-async def saved_patient_names(db: AsyncSession, patient_ids) -> dict:
-    """{patient id: name on the patient record}, in one query."""
+class SavedPatient(NamedTuple):
+    """What a list shows from the patient record: the saved name and the patient ID."""
+    name: str
+    code: Optional[str]
+
+
+async def saved_patients(db: AsyncSession, patient_ids) -> Dict[int, SavedPatient]:
+    """{patient id: saved name and patient ID}, in one query."""
     ids = {i for i in patient_ids if i}
     if not ids:
         return {}
-    rows = await db.execute(select(Patient.id, Patient.name).where(Patient.id.in_(ids)))
-    return {pid: name for pid, name in rows.all()}
+    rows = await db.execute(select(Patient.id, Patient.name, Patient.patient_code).where(Patient.id.in_(ids)))
+    # A row saved by older code without a patient ID shows the one it will get (patients.py fills it in)
+    return {pid: SavedPatient(name, code or make_patient_code(pid)) for pid, name, code in rows.all()}
 
 
-def follow_up_out(task: FollowUp, saved_name: Optional[str] = None) -> FollowUpResponse:
+def follow_up_out(task: FollowUp, saved: Optional[SavedPatient] = None) -> FollowUpResponse:
     return FollowUpResponse(
         id=task.id,
         kind=task.kind,
@@ -83,9 +92,14 @@ def follow_up_out(task: FollowUp, saved_name: Optional[str] = None) -> FollowUpR
         staff_notes=task.staff_notes,
         completed_at=task.completed_at,
         created_at=task.created_at,
-        patient_saved_name=saved_name,
+        patient_saved_name=saved.name if saved else None,
+        patient_code=saved.code if saved else None,
     )
 
+
+async def _follow_up_one(db: AsyncSession, task: FollowUp) -> FollowUpResponse:
+    """One follow-up with its patient's saved name and patient ID."""
+    return follow_up_out(task, (await saved_patients(db, [task.patient_id])).get(task.patient_id))
 
 @router.get("/", response_model=List[FollowUpResponse])
 async def list_follow_ups(
@@ -106,8 +120,8 @@ async def list_follow_ups(
     tasks = list(result.scalars().all())
     rank = {PRIORITY_URGENT: 0, PRIORITY_HIGH: 1}
     pending = sorted((t for t in tasks if t.status == FOLLOWUP_PENDING), key=lambda t: (rank.get(t.priority, 2), t.created_at))
-    names = await saved_patient_names(db, [t.patient_id for t in tasks])
-    return [follow_up_out(t, names.get(t.patient_id)) for t in pending + [t for t in tasks if t.status != FOLLOWUP_PENDING]]
+    saved = await saved_patients(db, [t.patient_id for t in tasks])
+    return [follow_up_out(t, saved.get(t.patient_id)) for t in pending + [t for t in tasks if t.status != FOLLOWUP_PENDING]]
 
 
 class FollowUpCreate(BaseModel):
@@ -137,7 +151,7 @@ async def add_follow_up(data: FollowUpCreate, db: AsyncSession = Depends(get_db)
         follow_up_at=data.follow_up_at.replace(tzinfo=None) if data.follow_up_at else None,
     )
     await db.commit()
-    return follow_up_out(task)
+    return await _follow_up_one(db, task)
 
 
 class FollowUpUpdate(BaseModel):
@@ -167,4 +181,4 @@ async def update_follow_up(
         task.follow_up_at = data.follow_up_at.replace(tzinfo=None)
     await db.commit()
     await db.refresh(task)
-    return follow_up_out(task)
+    return await _follow_up_one(db, task)

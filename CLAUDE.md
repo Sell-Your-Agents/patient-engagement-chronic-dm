@@ -58,7 +58,10 @@ in `.env`. Frontend production paths come from `frontend/.env.production` (`VITE
 Key tables: `call_logs` + `call_turns` (call record columns filled after hang-up), `appointments`
 (`pending | confirmed | cancel_requested | cancelled | completed`; `pending/confirmed/cancel_requested` are
 "active"), `follow_ups` (`models/callback_schedule.py`, the single staff to-do list), `patients` (unique
-by phone), `doctors`, `clinic_knowledge`, `notification_reads/clears`.
+by phone + name: family members can share a number; each has an auto `patient_code` `PT-<1000+id>`; after a
+call every appointment is linked to its own patient via `patient_for_appointment`, callbacks stay with the
+caller; `lookup_caller` picks the number's most-called patient), `doctors`, `clinic_knowledge`,
+`notification_reads/clears`.
 
 There are **no appointment slots**: doctors have `working_days` (0=Mon) and `start_time`/`end_time`;
 a visit is valid if inside them (`visit_problem` / `check_visit`). `slot_minutes` and `end_at` are unused.

@@ -28,6 +28,8 @@ export interface FollowUp {
   created_at: string
   /** Name on the patient record (patient_name is the name as heard on the call) */
   patient_saved_name?: string | null
+  /** Unique patient ID (PT-1003); null for callers not saved as a patient */
+  patient_code?: string | null
 }
 
 /** The patient's saved name, and the name heard on the call only when it is spelled differently. */

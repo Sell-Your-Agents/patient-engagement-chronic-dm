@@ -43,8 +43,8 @@ from app.models.callback_schedule import FOLLOWUP_PENDING, KIND_CANCEL_REQUEST, 
 from app.models.doctor import Doctor
 from app.models.user import User
 from app.routers.clinic import normalize_phone
-from app.routers.followups import saved_patient_names
-from app.services.agent.context_shared import lookup_caller
+from app.routers.followups import SavedPatient, saved_patients
+from app.services.agent.context_shared import patient_for_appointment
 from app.services.scheduling.appointment_service import appointment_when
 from app.services.scheduling.callback_service import close_appointment_follow_ups
 from app.services.scheduling.clinic_scheduling import BookingError, check_visit, visit_text
@@ -93,6 +93,8 @@ class AppointmentResponse(BaseModel):
     call_language: Optional[str] = None
     # The name saved on the patient record (patient_name is the name as heard on the call)
     patient_saved_name: Optional[str] = None
+    # The patient's unique patient ID (PT-1003); null for callers not saved as a patient
+    patient_code: Optional[str] = None
     # Later calls that moved or cancelled this appointment (the booking call is call_log_id), oldest first
     related_calls: List["RelatedCall"] = []
     # Everything that happened to it, oldest first: calls (with each call's summary) and staff actions
@@ -129,7 +131,7 @@ TimelineEvent.model_rebuild()
 def _out(
     a: Appointment,
     call: Optional[CallLog] = None,
-    saved_name: Optional[str] = None,
+    saved: Optional[SavedPatient] = None,
     related: Optional[List[RelatedCall]] = None,
     timeline: Optional[List[TimelineEvent]] = None,
 ) -> AppointmentResponse:
@@ -163,7 +165,8 @@ def _out(
         call_summary=call.summary if call else None,
         call_at=(call.started_at or call.created_at) if call else None,
         call_language=call.language if call else None,
-        patient_saved_name=saved_name,
+        patient_saved_name=saved.name if saved else None,
+        patient_code=saved.code if saved else None,
         related_calls=related or [],
         timeline=timeline or [],
     )
@@ -270,11 +273,11 @@ async def _full(db: AsyncSession, appointment_id: int) -> AppointmentResponse:
     """One appointment with its call details."""
     appointment = await _load(db, appointment_id)
     call = await db.get(CallLog, appointment.call_log_id) if appointment.call_log_id else None
-    names = await saved_patient_names(db, [appointment.patient_id])
+    saved = await saved_patients(db, [appointment.patient_id])
     related = await _related_calls(db, [appointment])
     calls = {call.id: call} if call else {}
     timelines = await _timelines(db, [appointment], calls, related)
-    return _out(appointment, call, names.get(appointment.patient_id), related.get(appointment.id), timelines.get(appointment.id))
+    return _out(appointment, call, saved.get(appointment.patient_id), related.get(appointment.id), timelines.get(appointment.id))
 
 
 async def sync_call_booking_status(db: AsyncSession, call_log_id: Optional[int]) -> None:
@@ -335,10 +338,10 @@ async def list_appointments(
     result = await db.execute(query.offset(skip).limit(limit))
     appointments = list(result.scalars().all())
     calls = await _calls_by_id(db, appointments)
-    names = await saved_patient_names(db, [a.patient_id for a in appointments])
+    saved = await saved_patients(db, [a.patient_id for a in appointments])
     related = await _related_calls(db, appointments)
     timelines = await _timelines(db, appointments, calls, related)
-    return [_out(a, calls.get(a.call_log_id), names.get(a.patient_id), related.get(a.id), timelines.get(a.id)) for a in appointments]
+    return [_out(a, calls.get(a.call_log_id), saved.get(a.patient_id), related.get(a.id), timelines.get(a.id)) for a in appointments]
 
 
 class StaffAppointmentCreate(BaseModel):
@@ -363,7 +366,8 @@ async def create_appointment(
     except BookingError as err:
         raise HTTPException(status_code=400, detail=str(err))
     phone = normalize_phone(data.phone_number)
-    patient = await lookup_caller(db, phone)
+    # The person the visit is for: their own patient record (and patient ID), even on a shared family number
+    patient = await patient_for_appointment(db, phone, data.patient_name)
     appointment = Appointment(
         doctor_id=doctor.id,
         doctor_requested=doctor.specialty,

@@ -50,7 +50,7 @@ export function PatientListPage() {
         subtitle={cameFrom ? undefined : 'Everyone who has called the clinic and given their name, plus anyone staff added'}
         actions={
           <>
-            <input className="field !h-[34px] !w-60" placeholder="Search name or phone" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search patients" />
+            <input className="field !h-[34px] !w-60" placeholder="Name, phone or PT-1001" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search patients" />
             <button className="btn p" onClick={() => setAdding(true)}>
               <Icon name="plus" className="h-4 w-4" /> Add patient
             </button>
@@ -91,7 +91,7 @@ export function PatientListPage() {
                         <div>
                           <b>{p.name}</b>
                           <small>
-                            {p.phone_number} · since {formatDate(utcDate(p.created_at).toISOString())}
+                            {p.patient_code && <>{p.patient_code} · </>}{p.phone_number} · since {formatDate(utcDate(p.created_at).toISOString())}
                           </small>
                         </div>
                       </div>

@@ -236,6 +236,9 @@ type PeekItem = {
 
 const PEEK = 5;
 
+// The patient ID comes first, so two patients with the same name can be told apart
+const joinSub = (parts: (string | null | undefined)[]) => parts.filter(Boolean).join(" · ");
+
 /**
  * Loads the matches for the header dropdown. Mounted only while something is typed, so the lists it reads
  * are not polled on every page all the time. It draws nothing itself; the dropdown shows what it reports.
@@ -256,7 +259,7 @@ function SearchPeek({
       group: "Patients",
       count: r.counts.patients,
       title: p.name,
-      sub: p.phone_number,
+      sub: joinSub([p.patient_code, p.phone_number]),
       icon: "users" as IconName,
       tone: "a" as Tone,
       to: "/patients/$id",
@@ -268,10 +271,11 @@ function SearchPeek({
       group: "Appointments",
       count: r.counts.appointments,
       title: a.patient_saved_name || a.patient_name,
-      sub: [
+      sub: joinSub([
+        a.patient_code,
         a.doctor_name || a.doctor_requested || "Doctor not chosen",
         APPOINTMENT_WORDS[a.status] || a.status,
-      ].join(" · "),
+      ]),
       icon: "calendar" as IconName,
       tone: "violet" as Tone,
       to: "/appointments",
@@ -286,9 +290,11 @@ function SearchPeek({
         row.lead.patient_name ||
         row.lead.phone_number ||
         "Unknown caller",
-      sub: [followUpOutcome(row.lead), row.open ? "To call back" : "Done"].join(
-        " · ",
-      ),
+      sub: joinSub([
+        row.lead.patient_code,
+        followUpOutcome(row.lead),
+        row.open ? "To call back" : "Done",
+      ]),
       icon: "clock" as IconName,
       tone: (row.urgent ? "bad" : "warn") as Tone,
       to: "/follow-ups",
@@ -303,9 +309,11 @@ function SearchPeek({
       group: "Call records",
       count: r.counts.calls,
       title: c.patient_saved_name || c.patient_name || "Unknown caller",
-      sub: [c.call_ref, friendlyTime(c.started_at || c.created_at, true)].join(
-        " · ",
-      ),
+      sub: joinSub([
+        c.patient_code,
+        c.call_ref,
+        friendlyTime(c.started_at || c.created_at, true),
+      ]),
       icon: "phone" as IconName,
       tone: "info" as Tone,
       to: "/calls/$id",
@@ -490,7 +498,7 @@ export function GlobalSearch() {
           } else if (e.key === "Escape") close();
         }}
         aria-label="Search everything or pick a quick action"
-        placeholder="Search name, phone or call ID"
+        placeholder="Search name, phone, call or patient ID"
         autoComplete="off"
       />
       <kbd>/</kbd>

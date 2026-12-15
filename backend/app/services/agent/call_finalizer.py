@@ -34,7 +34,7 @@ from app.models.callback_schedule import (
 )
 from app.models.patient import LANGUAGES, Patient
 from app.services.agent.claude_service import finalize_call_summary
-from app.services.agent.context_shared import last_ten_digits, lookup_caller
+from app.services.agent.context_shared import last_ten_digits, lookup_caller, patient_for_appointment
 from app.services.scheduling.appointment_service import record_appointment_request
 from app.services.scheduling.callback_service import create_follow_up, pending_callback_for_call
 from app.services.scheduling.clinic_scheduling import clinic_now
@@ -77,6 +77,24 @@ async def _upsert_patient(
         if chosen_language in LANGUAGES:
             patient.preferred_language = chosen_language
     return patient
+
+
+async def _link_appointment_patient(db: AsyncSession, appointment: Appointment, fallback_phone: Optional[str]) -> None:
+    """Point the appointment (and its follow-ups) at the patient it is for. Family members share phones: a
+    booking for the caller's daughter gets the daughter's own patient record and patient ID (created when
+    nobody on the number has her name), not the caller's. Only appointments do this; callbacks and other
+    follow-ups stay with the caller."""
+    patient = await patient_for_appointment(db, appointment.phone_number or fallback_phone, appointment.patient_name)
+    if patient is None:
+        return
+    # The gender worked out on the call, if the record has none yet (one set by staff is never overwritten)
+    if appointment.patient_gender and not patient.gender:
+        patient.gender = appointment.patient_gender
+    if appointment.patient_id == patient.id:
+        return
+    appointment.patient_id = patient.id
+    await db.execute(update(FollowUp).where(FollowUp.appointment_id == appointment.id).values(patient_id=patient.id))
+    logger.info(f"Appointment #{appointment.id} linked to patient #{patient.id} ({patient.patient_code})")
 
 
 async def finalize_call(call_log_id: int, db: AsyncSession, transcript: str, duration_seconds: int) -> dict:
@@ -131,12 +149,6 @@ async def finalize_call(call_log_id: int, db: AsyncSession, transcript: str, dur
     patient = await _upsert_patient(db, call, name, contact, chosen_language)
     if patient is not None:
         call.patient_id = patient.id
-        # The gender worked out on the call, only if the record is for the same person (family members share phones)
-        # and has no gender yet (one set by staff in the patient form is never overwritten)
-        booked = appointments[0] if appointments else None
-        same_person = booked and (patient.name or "").strip().lower() == (booked.patient_name or "").strip().lower()
-        if same_person and booked.patient_gender and not patient.gender:
-            patient.gender = booked.patient_gender
         for model in (Appointment, FollowUp):
             await db.execute(
                 update(model).where(model.call_log_id == call_log_id, model.patient_id.is_(None)).values(patient_id=patient.id)
@@ -158,6 +170,10 @@ async def finalize_call(call_log_id: int, db: AsyncSession, transcript: str, dur
         )
         appointments.append(outcome.appointment)
         logger.info(f"Call #{call_log_id}: appointment request #{outcome.appointment.id} added after the call")
+
+    # ---- Each appointment's own patient ----
+    for appointment in appointments:
+        await _link_appointment_patient(db, appointment, contact or call.phone_number)
 
     # One callback is enough: skip it when an appointment request or a staff follow-up already covers the call
     if summary.get("callback_requested") and not callback and not appointments and not kinds & {KIND_HUMAN, KIND_UNANSWERED}:

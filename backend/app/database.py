@@ -77,6 +77,8 @@ _NEW_COLUMNS = {
     "patients": {
         "gender": "VARCHAR(10)",
         "age": "INTEGER",
+        # PT-1003; filled for old rows and made unique by _patient_codes
+        "patient_code": "VARCHAR(20)",
     },
     "follow_ups": {
         "priority": "VARCHAR(10) DEFAULT 'normal'",
@@ -97,6 +99,43 @@ def _add_new_columns(sync_conn) -> None:
                 sync_conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
 
 
+def _patient_codes(sync_conn) -> None:
+    """Give every patient without one its patient ID (PT-<1000 + id>, as models/patient.py makes for new
+    rows), then make the column unique. Safe on every start; on a new database create_all already made
+    the same unique index, so that step does nothing."""
+    from app.models.patient import PATIENT_CODE_OFFSET, PATIENT_CODE_PREFIX
+
+    # Constants inlined (not bound): asyncpg cannot type an untyped parameter in "||"
+    sync_conn.execute(text(
+        f"UPDATE patients SET patient_code = '{PATIENT_CODE_PREFIX}' || CAST(id + {int(PATIENT_CODE_OFFSET)} AS VARCHAR(12)) "
+        "WHERE patient_code IS NULL"
+    ))
+    sync_conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_patients_patient_code ON patients (patient_code)"))
+
+
+def _patients_share_phones(sync_conn) -> None:
+    """Let one phone number have several patients (family members), unique by number and name together.
+    Older databases had phone_number unique: drop that and keep a plain index. Safe on every start."""
+    inspector = inspect(sync_conn)
+    quote = sync_conn.dialect.identifier_preparer.quote
+    for index in inspector.get_indexes("patients"):
+        # An index behind a unique constraint (PostgreSQL) goes with the constraint, below
+        if index.get("unique") and index["column_names"] == ["phone_number"] and not index.get("duplicates_constraint"):
+            sync_conn.execute(text(f"DROP INDEX {quote(index['name'])}"))
+            logger.info(f"patients: dropped unique index {index['name']} (one number can now have several patients)")
+    for constraint in inspector.get_unique_constraints("patients"):
+        if constraint["column_names"] == ["phone_number"]:
+            if sync_conn.dialect.name == "sqlite":
+                # Part of the table definition; SQLite cannot drop it without rebuilding the table
+                logger.warning("patients.phone_number is still UNIQUE (SQLite table constraint): family members "
+                               "on one number need a fresh database")
+                continue
+            sync_conn.execute(text(f"ALTER TABLE patients DROP CONSTRAINT {quote(constraint['name'])}"))
+            logger.info(f"patients: dropped unique constraint {constraint['name']}")
+    sync_conn.execute(text("CREATE INDEX IF NOT EXISTS ix_patients_phone_number ON patients (phone_number)"))
+    sync_conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_patients_phone_name ON patients (phone_number, name)"))
+
+
 async def init_db():
     """Create any missing tables (and the few columns in _NEW_COLUMNS). There are no migrations
     beyond that: a different schema needs a new, empty database."""
@@ -112,6 +151,8 @@ async def init_db():
                 raise RuntimeError(f'Database schema "{schema}" does not exist. Create it first, or fix DATABASE_SCHEMA in .env.')
         await conn.run_sync(_add_new_columns)
         await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(_patient_codes)
+        await conn.run_sync(_patients_share_phones)
     await _backfill_appointment_events()
 
 

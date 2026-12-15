@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -131,10 +131,64 @@ def shared_rules() -> str:
 
 # ---------- Lookups ----------
 
-async def lookup_caller(db: AsyncSession, phone_number: Optional[str]) -> Optional[Patient]:
-    """The patient record for this number (matched on the last 10 digits), if any."""
+async def patients_on_number(db: AsyncSession, phone_number: Optional[str]) -> List[Patient]:
+    """Every patient on this number (matched on the last 10 digits), oldest first. Family members share phones."""
     digits = last_ten_digits(phone_number)
     if len(digits) < 10:
+        return []
+    result = await db.execute(select(Patient).where(Patient.phone_number.like(f"%{digits}")).order_by(Patient.id))
+    return list(result.scalars().all())
+
+
+async def lookup_caller(db: AsyncSession, phone_number: Optional[str]) -> Optional[Patient]:
+    """The caller's own patient record for this number, if any. When family members share the number, the one
+    most calls were linked to (the person who usually rings), then the oldest."""
+    patients = await patients_on_number(db, phone_number)
+    if len(patients) <= 1:
+        return patients[0] if patients else None
+    rows = await db.execute(
+        select(CallLog.patient_id, func.count(CallLog.id))
+        .where(CallLog.patient_id.in_([p.id for p in patients]))
+        .group_by(CallLog.patient_id)
+    )
+    calls = dict(rows.all())
+    return max(patients, key=lambda p: (calls.get(p.id, 0), -p.id))
+
+
+def _name_words(name: Optional[str]) -> List[str]:
+    return re.sub(r"[^\w\s]", " ", (name or "").lower()).split()
+
+
+def name_key(name: Optional[str]) -> str:
+    """A name for comparing (case, spacing and punctuation ignored): "Shruti  Sharma." -> "shruti sharma"."""
+    return " ".join(_name_words(name))
+
+
+def same_person_name(a: Optional[str], b: Optional[str]) -> bool:
+    """Whether two names on the same number are the same person: equal, or one is just the other's first name
+    ("Shruti" and "Shruti Sharma", since the agent may add the family name)."""
+    x, y = _name_words(a), _name_words(b)
+    if not x or not y:
+        return False
+    if x == y:
+        return True
+    short, long_ = (x, y) if len(x) < len(y) else (y, x)
+    return len(short) == 1 and short[0] == long_[0]
+
+
+async def patient_for_appointment(db: AsyncSession, phone_number: Optional[str], name: Optional[str]) -> Optional[Patient]:
+    """The patient an appointment is for: the patient on this number with this name, or a new patient record
+    (which gets its own patient ID) when nobody on the number has it. None without a usable name and number."""
+    clean = " ".join((name or "").split())
+    if not clean or clean.lower() == "unknown" or len(last_ten_digits(phone_number)) < 10:
         return None
-    result = await db.execute(select(Patient).where(Patient.phone_number.like(f"%{digits}")).limit(1))
-    return result.scalar_one_or_none()
+    patients = await patients_on_number(db, phone_number)
+    exact = [p for p in patients if _name_words(p.name) == _name_words(clean)]
+    match = exact[0] if exact else next((p for p in patients if same_person_name(p.name, clean)), None)
+    if match is not None:
+        return match
+    patient = Patient(name=clean, phone_number=phone_number)
+    db.add(patient)
+    await db.flush()
+    logger.info(f"Patient #{patient.id} ({patient.patient_code}) created for an appointment on a shared number")
+    return patient

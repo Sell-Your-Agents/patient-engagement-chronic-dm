@@ -4,10 +4,10 @@ The context (see call_context.py) decides what the agent knows and which control
 use. The session strips every [[TOKEN]] from the audio and acts on the allowed ones:
 
   [[SET_LANGUAGE:en|hi|te]]                                    switch speech recognition and voice
-  [[APPOINTMENT_REQUEST name=..; relation=..; gender=..; phone=..; doctor_id=..; doctor=..; preferred=..; visit=..; reason=..]]
+  [[APPOINTMENT_REQUEST name=..; relation=..; phone=..; doctor_id=..; doctor=..; preferred=..; visit=..; reason=..]]
                                                                record a pending appointment request (the
-                                                               patient's gender is worked out from relation,
-                                                               gender, name and the caller's voice)
+                                                               patient's gender comes from the name lists
+                                                               only; otherwise it is left blank)
   [[APPOINTMENT_RESCHEDULE id=..; visit=..; preferred=..]]     move an appointment of the caller's number
   [[APPOINTMENT_CANCEL id=..; reason=..]]                      ask staff to cancel an appointment of the
                                                                caller's number
@@ -57,9 +57,7 @@ from app.services.agent.call_context import (
 )
 from app.services.agent.call_finalizer import finalize_call
 from app.services.agent.gender_inference import (
-    GENDERS,
     SELF,
-    SOURCE_NAME,
     VoiceGenderTracker,
     parse_relation,
     relation_in_speech,
@@ -162,7 +160,6 @@ class CallAgentSession(CallSession):
         self._voice_failed = False
         # The latest relation the caller mentioned ("for my daughter" -> ("daughter", "female")), a hint only
         self._relation_hint: Optional[Tuple[str, Optional[str]]] = None
-        self._asked_gender = False
         # The caller's own name (caller= in the token), to give a family member booked by first name a surname
         self._caller_name: Optional[str] = None
         self.base_prompt = context.system_prompt
@@ -523,39 +520,20 @@ class CallAgentSession(CallSession):
         return f" ({', '.join(parts)})" if parts else ""
 
     def _set_patient_gender(self, appointment: Appointment, fields: Dict[str, str]) -> Optional[str]:
-        """Save the patient's gender and relation on the appointment. Returns a note asking the caller
-        (once per call) when nothing on the call tells the gender, else None."""
+        """Save the patient's relation, and the gender from the name lists only (gender_inference.py): a name
+        in neither the male nor the female list leaves the gender blank. Nothing is ever asked (returns None)."""
         relation = fields.get("relation") or (self._relation_hint[0] if self._relation_hint else None)
         name = appointment.patient_name if appointment.patient_name != "Unknown" else None
-        voice = None if self._voice_failed else self.voice.gender()
-        decision = resolve_patient_gender(name, relation=relation, stated=fields.get("gender"), voice=voice)
+        decision = resolve_patient_gender(name, relation=relation)
         appointment.patient_relation = decision.relation or appointment.patient_relation
-        if decision.gender:
-            appointment.patient_gender = decision.gender
-            appointment.gender_source = decision.source
-        elif appointment.gender_source == SOURCE_NAME:
-            # The name was corrected to one that does not tell the gender: the old guess no longer holds
-            appointment.patient_gender = appointment.gender_source = None
+        # Follows the current name: a corrected name that is in neither list clears an earlier gender
+        appointment.patient_gender = decision.gender
+        appointment.gender_source = decision.source
         logger.info(
-            f"[{self.call_sid}] Patient gender: {decision.gender or 'unknown'} (from {decision.source or '-'}; "
-            f"relation {decision.relation or '-'}, name {decision.name_kind or 'not in the name files'}, "
-            f"voice {self.voice.median_hz() or '-'} Hz)"
+            f"[{self.call_sid}] Patient gender: {decision.gender or 'not set'} "
+            f"(name {name or '-'}: {decision.name_kind or 'not in the name lists'}; relation {decision.relation or '-'})"
         )
-        if decision.name_kind in GENDERS and decision.gender and decision.gender != decision.name_kind:
-            logger.info(f"[{self.call_sid}] The name {name} is usually {decision.name_kind}, "
-                        f"but the call says {decision.gender} ({decision.source})")
-        if appointment.patient_gender or self._asked_gender or name is None:
-            return None
-        self._asked_gender = True
-        if decision.relation == SELF:
-            question = '"For the clinic record, may I note you as male or female?"'
-        else:
-            question = '"Is the patient male or female?"'
-        return (
-            f"[[GENDER_UNKNOWN: the name {name} is used for both men and women (or is not a common name), so the "
-            f"patient's gender is not known. Ask once, politely: {question} Then write the APPOINTMENT_REQUEST "
-            f"token again with gender=male or gender=female. If they would rather not say, leave it]]"
-        )
+        return None
 
     async def _doctor_name(self, appointment: Appointment) -> str:
         if appointment.doctor_id:

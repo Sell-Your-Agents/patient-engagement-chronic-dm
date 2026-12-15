@@ -14,8 +14,9 @@ from app.database import get_db
 from app.models.appointment import Appointment
 from app.models.call_log import CallLog, CallTurn, call_ref
 from app.models.callback_schedule import FollowUp
-from app.models.patient import Patient
+from app.models.patient import Patient, normalize_patient_code
 from app.models.user import User
+from app.routers.followups import saved_patients
 from app.services.voice.call_recorder import recording_path
 from app.services.voice.telephony import fetch_provider_recording, is_provider_recording_url
 
@@ -32,6 +33,8 @@ class CallResponse(BaseModel):
     patient_name: Optional[str]
     # The saved patient's name (same on every call from that patient); null for unknown callers
     patient_saved_name: Optional[str] = None
+    # The patient's unique patient ID (PT-1003); null for unknown callers
+    patient_code: Optional[str] = None
     status: str
     language: Optional[str]
     intent: Optional[str]
@@ -124,7 +127,11 @@ async def search_calls(
         filters.append(when >= start)
     if end:
         filters.append(when < end)
-    if q and q.strip():
+    code = normalize_patient_code(q)
+    if code:
+        # A patient ID (PT-1003): every call of exactly that patient
+        filters.append(CallLog.patient_id.in_(select(Patient.id).where(Patient.patient_code == code)))
+    elif q and q.strip():
         term = q.strip()
         conditions = [CallLog.patient_name.ilike(f"%{term}%")]
         digits = "".join(ch for ch in term if ch.isdigit())
@@ -155,17 +162,20 @@ async def search_calls(
     items = []
     for c in calls:
         item = CallResponse.model_validate(c)
-        item.patient_saved_name = names.get(c.patient_id)
+        _with_patient(item, names.get(c.patient_id))
         items.append(item)
     return {"items": items, "total": total, "page": page, "page_size": page_size}
 
 
 async def _saved_names(db: AsyncSession, calls) -> dict:
-    ids = {c.patient_id for c in calls if c.patient_id}
-    if not ids:
-        return {}
-    rows = await db.execute(select(Patient.id, Patient.name).where(Patient.id.in_(ids)))
-    return {pid: name for pid, name in rows.all()}
+    """{patient id: SavedPatient (saved name, patient ID)} for these calls."""
+    return await saved_patients(db, [c.patient_id for c in calls])
+
+
+def _with_patient(item, saved) -> None:
+    """Fill a call response with its patient's saved name and patient ID."""
+    if saved:
+        item.patient_saved_name, item.patient_code = saved.name, saved.code
 
 
 @router.get("/live", response_model=List[CallResponse])
@@ -176,7 +186,7 @@ async def live_calls(db: AsyncSession = Depends(get_db), _: User = Depends(get_c
     names = await _saved_names(db, calls)
     items = [CallResponse.model_validate(c) for c in calls]
     for item in items:
-        item.patient_saved_name = names.get(item.patient_id)
+        _with_patient(item, names.get(item.patient_id))
     return items
 
 
@@ -198,7 +208,7 @@ async def get_call(call_log_id: int, db: AsyncSession = Depends(get_db), _: User
         select(CallTurn).where(CallTurn.call_log_id == call_log_id).order_by(CallTurn.timestamp, CallTurn.id)
     )
     detail = CallDetailResponse.model_validate(call)
-    detail.patient_saved_name = (await _saved_names(db, [call])).get(call.patient_id)
+    _with_patient(detail, (await _saved_names(db, [call])).get(call.patient_id))
     detail.turns = [CallTurnResponse.model_validate(t) for t in turns.scalars().all()]
 
     linked: List[LinkedItem] = []

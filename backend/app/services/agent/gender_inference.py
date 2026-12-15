@@ -1,18 +1,11 @@
-"""The patient's gender, worked out during a call from what the caller says and how they sound.
+"""The patient's gender on an appointment, and the caller's voice pitch (used only to rank misheard names).
 
-Evidence, strongest first (resolve_patient_gender):
-1. The relation, when the caller books for someone else: daughter, mother, wife -> female; son, father,
-   husband -> male. "friend", "neighbour", "relative" say nothing about gender.
-2. What the caller said: "she has fever", "my friend, he ..." (the agent writes gender= in the token only
-   when the caller used such a word).
-3. The patient's first name, from the lists in indian_name_matcher.py (MALE_NAMES, FEMALE_NAMES). A name in
-   UNISEX_NAMES (Kiran, Sai, Harpreet ...) or one not in the lists decides nothing. Surnames never do.
-   For a full name, the last first-name word decides: "Sai Lakshmi" -> female, "Lakshmi Narayana" -> male,
-   "Harpreet Kaur" -> female, "Ravi Kumar Reddy" -> male.
-4. The caller's voice (pitch), only when the patient is the caller ("self"). Phone audio is rough, so a
-   voice in the middle range decides nothing.
-
-If nothing decides it, the gender stays unknown and the agent asks the caller once.
+Clinic rule (resolve_patient_gender): the gender comes from the patient's first name ONLY, using the lists in
+indian_name_matcher.py. A name in MALE_NAMES is male, one in FEMALE_NAMES is female. A name in UNISEX_NAMES
+(Kiran, Sai, Harpreet ...) or one not in the lists gets no gender at all: it is left blank for staff, never
+asked, and never guessed from the relation, from "he"/"she" or from the voice. Surnames never decide.
+For a full name, the last first-name word decides: "Sai Lakshmi" -> female, "Lakshmi Narayana" -> male,
+"Harpreet Kaur" -> female, "Ravi Kumar Reddy" -> male. To fix a name's gender, add it to the right list.
 """
 import re
 from dataclasses import dataclass
@@ -250,29 +243,15 @@ class GenderDecision:
     name_kind: Optional[str]        # male | female | unisex | None, from the name files
 
 
-def resolve_patient_gender(
-    name: Optional[str],
-    relation: Optional[str] = None,
-    stated: Optional[str] = None,
-    voice: Optional[str] = None,
-) -> GenderDecision:
-    """The patient's gender from all the evidence (strongest first; see the module docstring).
+def resolve_patient_gender(name: Optional[str], relation: Optional[str] = None) -> GenderDecision:
+    """The patient's gender, from the name lists only (clinic rule): a name in MALE_NAMES is male, one in
+    FEMALE_NAMES is female, and anything else (unisex or not in the lists) gets NO gender. It is never asked,
+    never guessed from the relation, from "he"/"she" or from the voice.
 
-    relation: the agent's relation= value. stated: its gender= value. voice: VoiceGenderTracker.gender().
+    relation: the agent's relation= value, only parsed so it can be saved for staff (self, daughter, friend ...).
     """
-    relation_name, relation_gender = parse_relation(relation)
+    relation_name, _ = parse_relation(relation)
     name_kind = name_gender(name)
-    stated_gender = parse_gender(stated)
-
-    def decision(gender: Optional[str], source: Optional[str]) -> GenderDecision:
-        return GenderDecision(gender, source, relation_name, name_kind)
-
-    if relation_gender:
-        return decision(relation_gender, SOURCE_RELATION)
-    if stated_gender:
-        return decision(stated_gender, SOURCE_CALLER)
     if name_kind in GENDERS:
-        return decision(name_kind, SOURCE_NAME)
-    if relation_name == SELF and voice in GENDERS:
-        return decision(voice, SOURCE_VOICE)
-    return decision(None, None)
+        return GenderDecision(name_kind, SOURCE_NAME, relation_name, name_kind)
+    return GenderDecision(None, None, relation_name, name_kind)

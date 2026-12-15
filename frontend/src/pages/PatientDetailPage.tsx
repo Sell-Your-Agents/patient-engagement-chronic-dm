@@ -109,7 +109,7 @@ export function PatientDetailPage() {
         <div className="min-w-0 flex-1">
           <b className="block truncate text-[18px]">{p.name}</b>
           <span className="text-[13px] text-ink-soft">
-            {p.phone_number} · Patient since {formatDate(utcDate(p.created_at).toISOString())}
+            {p.patient_code && <>{p.patient_code} · </>}{p.phone_number} · Patient since {formatDate(utcDate(p.created_at).toISOString())}
           </span>
           {(pendingAppointments > 0 || openFollowUps > 0) && (
             <span className="mt-1 flex flex-wrap gap-2 text-[12.5px] font-bold">

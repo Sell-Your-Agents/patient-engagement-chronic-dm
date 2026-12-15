@@ -13,6 +13,8 @@ export interface Call {
   patient_name: string | null
   /** The saved patient's name: the same on every call from that patient (null for unknown callers) */
   patient_saved_name?: string | null
+  /** Unique patient ID (PT-1003); null for callers not saved as a patient */
+  patient_code?: string | null
   /** in-progress | completed | transferred | failed */
   status: string
   /** en | hi | te */
