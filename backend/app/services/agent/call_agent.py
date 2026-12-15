@@ -81,6 +81,7 @@ from app.services.scheduling.appointment_service import (
 from app.services.scheduling.callback_service import create_follow_up
 from app.services.voice.audio_utils import decode_twilio_payload
 from app.services.voice.stt_service import DeepgramStream
+from app.services.phone import clean_caller_number
 from app.services.voice.call_recorder import CallRecorder
 from app.services.voice.telephony import (
     can_transfer,
@@ -414,9 +415,8 @@ class CallAgentSession(CallSession):
         digits = re.sub(r"\D", "", value)
         if value.lower() == "caller" or len(digits) < 10:
             return self.call.phone_number or (digits or None)
-        if len(digits) == 10:
-            return f"+91{digits}"
-        return f"+{digits}"
+        # An Indian mobile number as +91XXXXXXXXXX (services/phone.py); anything else as + and its digits
+        return clean_caller_number(digits)
 
     def _known_name(self, fields: Dict[str, str]) -> Optional[str]:
         """The name the agent wrote in the token (confirmed with the caller), else one already recorded in this call.

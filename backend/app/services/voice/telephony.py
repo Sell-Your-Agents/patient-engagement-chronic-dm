@@ -175,16 +175,40 @@ def _room(call_sid: str) -> str:
     return f"clinic-transfer-{call_sid}"
 
 
-def staff_whisper(caller_name: Optional[str], reason: Optional[str], emergency: bool = False) -> str:
-    """What the front desk hears when they pick up, before they join the caller."""
+STAFF_LANGUAGE_NAMES = {"en": "English", "hi": "Hindi", "te": "Telugu"}
+# The reason saved when the caller gave none: nothing worth reading out to staff
+DEFAULT_HUMAN_REASON = "wants to talk to clinic staff"
+DEFAULT_EMERGENCY_REASON = "caller described a possible emergency"
+
+
+def staff_whisper(
+    caller_name: Optional[str], reason: Optional[str], emergency: bool = False, language: Optional[str] = None
+) -> str:
+    """What the front desk hears when they pick up, before they join the caller. Short, in English, and it says the
+    caller's language at the start and again at the end, so staff answer in the language the caller used with the agent.
+    The front desk is the clinic, so it names the agent (CLINIC_AGENT_NAME) that forwarded the patient, not the clinic:
+      "Emergency patient call, forwarded by Maya. The caller speaks Telugu. Ravi reports chest pain since morning.
+       Please help them right away, in Telugu. Connecting you now."
+    """
+    agent = (settings.clinic_agent_name or "the AI assistant").strip()
+    who = caller_name or "They"
+    lang = STAFF_LANGUAGE_NAMES.get((language or "").lower())
+    speaks = f" The caller speaks {lang}." if lang else ""
+    reason = (reason or "").strip().rstrip(".") or None
     if emergency:
         reason = re.sub(r"^emergency:\s*", "", reason or "", flags=re.I) or None
-        whisper = f"Emergency call from the clinic A I line. {caller_name or 'The caller'} reported an emergency"
-        whisper += f": {reason}." if reason else "."
-        return whisper + " Please help them right away. Connecting you now."
-    whisper = f"Call from the clinic A I line. {caller_name or 'A caller'} would like to speak to someone"
-    whisper += f", about {reason}." if reason else "."
-    return whisper + " Connecting you now."
+        if reason and reason.lower() == DEFAULT_EMERGENCY_REASON:
+            reason = None
+        has = "have" if who == "They" else "has"
+        what = f" {who} reports {reason}." if reason else f" {who} {has} an emergency."
+        help_line = f" Please help them right away, in {lang}." if lang else " Please help them right away."
+        return f"Emergency patient call, forwarded by {agent}.{speaks}{what}{help_line} Connecting you now."
+    if reason and reason.lower() == DEFAULT_HUMAN_REASON:
+        reason = None
+    wants = "want" if who == "They" else "wants"
+    what = f" {who} {wants} to talk to someone." + (f" Reason: {reason}." if reason else "")
+    talk_line = f" Please speak to them in {lang}." if lang else ""
+    return f"Patient call, forwarded by {agent}.{speaks}{what}{talk_line} Connecting you now."
 
 
 async def transfer_call(

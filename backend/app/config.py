@@ -62,8 +62,8 @@ class Settings(BaseSettings):
     deepgram_api_key: str = ""
     deepgram_project_id: str = ""
     sarvam_api_key: str = ""
-    # Agent voice: "sarvam" (default) or "plivo" (testing)
-    tts_provider: str = "sarvam"
+    # Agent voice: Plivo. The Sarvam code is switched off (services/voice/sarvam_tts_service.py), so this is not read
+    tts_provider: str = "plivo"
     # Plivo account (Plivo console > Overview). Used for phone calls on the Plivo number
     # (services/voice/plivo_telephony.py, routers/clinic_plivo.py) and for Plivo TTS.
     plivo_auth_id: str = ""
@@ -90,9 +90,9 @@ class Settings(BaseSettings):
     # Audio format Plivo sends back (Twilio media streams need 8 kHz mu-law)
     plivo_tts_sample_rate: int = 8000
     plivo_tts_encoding: str = "pcm_mulaw"
-    # Speaking speed, 1.0 = normal: English a little faster, Telugu / Hindi a little slower for clarity
+    # Speaking speed, 1.0 = normal: English a little faster, Telugu / Hindi at normal speed
     plivo_tts_pace_en: float = 1.1
-    plivo_tts_pace: float = 0.9
+    plivo_tts_pace: float = 1.0
 
     @property
     def plivo_tts_ws_url(self) -> str:

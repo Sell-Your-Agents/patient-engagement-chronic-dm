@@ -1033,6 +1033,75 @@ h3 {
   background: var(--accent-bg);
   color: var(--accent-ink);
 }
+/* Patients list: the MRN as a chip, the same look as the call ID chip on Follow-ups (.btn.sm.callref),
+   but only a label: not clickable, so no hover */
+.mrn-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--accent-line);
+  border-radius: 7px;
+  background: var(--accent-bg);
+  color: var(--accent-ink);
+  font-size: 12.5px;
+  font-weight: 800;
+  white-space: nowrap;
+  cursor: default;
+}
+/* Patients list: the saved language as one letter in its own script, one colour per language */
+.lang-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 99px;
+  font-size: 13px;
+  font-weight: 800;
+  background: var(--mute-bg);
+  color: var(--mute);
+}
+.lang-tag.te {
+  background: var(--accent-bg);
+  color: var(--accent-ink);
+}
+.lang-tag.hi {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.lang-tag.en {
+  background: var(--violet-bg);
+  color: var(--violet);
+}
+/* Patients list: the open appointments count, a round button that fills in on hover */
+.appt-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 99px;
+  font-size: 13px;
+  font-weight: 800;
+  text-decoration: none;
+  background: var(--violet-bg);
+  color: var(--violet);
+  border: 1.5px solid transparent;
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s, transform 0.15s, box-shadow 0.15s;
+}
+.appt-count:hover,
+.appt-count:focus-visible {
+  background: var(--violet);
+  /* The pale violet: light text on the dark violet in light mode, dark text on the light violet in dark mode */
+  color: var(--violet-bg);
+  text-decoration: none;
+  transform: scale(1.08);
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--violet) 40%, transparent);
+}
 .pill.dotted::before {
   content: "";
   width: 6px;
@@ -3137,6 +3206,43 @@ select.field.doctor-pick option {
 table.t th,
 table.t td {
   text-align: left !important;
+}
+/* A column whose content is centred (a single number, such as open appointments) */
+table.t th.t-center,
+table.t td.t-center {
+  text-align: center !important;
+}
+
+/* Patients list: one fixed text size for every row, however many rows a page shows */
+table.t.patients-table td {
+  font-size: 14px;
+  line-height: 1.4;
+}
+table.t.patients-table td small {
+  font-size: 12px;
+}
+/* Patients list: the name as on Follow-ups and Call Records (bold body text), a link to the patient that
+   turns the accent colour on hover */
+.patient-name {
+  font-weight: 900;
+  color: var(--ink);
+  text-decoration: none;
+  transition: color 0.15s;
+}
+.patient-name:hover,
+.patient-name:focus-visible {
+  color: var(--accent);
+  text-decoration: none;
+}
+/* Patients list: the phone number as on Follow-ups (bold, accent colour, tap to call) */
+.patient-phone {
+  font-weight: 700;
+  color: var(--accent);
+  white-space: nowrap;
+  text-decoration: none;
+}
+.patient-phone:hover {
+  text-decoration: underline;
 }
 
 /* "Showing only <patient>  ✕ Clear" above a list filtered to one patient */

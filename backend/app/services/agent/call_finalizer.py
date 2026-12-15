@@ -37,6 +37,7 @@ from app.services.agent.claude_service import finalize_call_summary
 from app.services.agent.context_shared import last_ten_digits, lookup_caller, patient_for_appointment
 from app.services.scheduling.appointment_service import record_appointment_request
 from app.services.scheduling.callback_service import create_follow_up, pending_callback_for_call
+from app.services.phone import clean_caller_number
 from app.services.scheduling.clinic_scheduling import clinic_now
 
 logger = logging.getLogger(__name__)
@@ -54,7 +55,8 @@ def _contact(summary: dict, call: CallLog) -> Optional[str]:
     """The number the caller gave, else the number they called from."""
     given = re.sub(r"\D", "", str(summary.get("contact_number") or ""))
     if len(given) >= 10:
-        return f"+91{given}" if len(given) == 10 else f"+{given}"
+        # An Indian mobile number as +91XXXXXXXXXX (services/phone.py); anything else as + and its digits
+        return clean_caller_number(given)
     return call.phone_number
 
 
@@ -95,6 +97,24 @@ async def _link_appointment_patient(db: AsyncSession, appointment: Appointment, 
     appointment.patient_id = patient.id
     await db.execute(update(FollowUp).where(FollowUp.appointment_id == appointment.id).values(patient_id=patient.id))
     logger.info(f"Appointment #{appointment.id} linked to patient #{patient.id} ({patient.patient_code})")
+
+
+async def link_unlinked_appointments(db: AsyncSession) -> int:
+    """Give older appointments with no patient their patient (and so a patient ID / MRN), by the same rule a call
+    uses: the patient on the number with that name, else a new one. Run at startup; appointments without a usable
+    name and number are left alone. Returns how many were linked."""
+    rows = (await db.execute(
+        select(Appointment, CallLog.phone_number)
+        .outerjoin(CallLog, CallLog.id == Appointment.call_log_id)
+        .where(Appointment.patient_id.is_(None))
+    )).all()
+    linked = 0
+    for appointment, call_phone in rows:
+        await _link_appointment_patient(db, appointment, call_phone)
+        linked += appointment.patient_id is not None
+    if linked:
+        await db.commit()
+    return linked
 
 
 async def finalize_call(call_log_id: int, db: AsyncSession, transcript: str, duration_seconds: int) -> dict:

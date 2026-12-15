@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { usePatients } from '../hooks/usePatients'
 import { INTENT_LABELS, LANGUAGE_LABELS } from '../hooks/useCalls'
-import { PageHeader, Avatar, EmptyState, ErrorState, TableSkeleton, Pagination, paginate, friendlyTime, formatDate, utcDate, usePageSize } from '../components/ui'
+import { PageHeader, EmptyState, ErrorState, TableSkeleton, Pagination, paginate, friendlyTime, usePageSize } from '../components/ui'
 import { PatientFormModal } from '../components/PatientForm'
 import { Icon } from '../components/Icon'
 import { backTarget, useListState, useScrollMemory, type From } from '../lib/backNav'
@@ -50,7 +50,7 @@ export function PatientListPage() {
         subtitle={cameFrom ? undefined : 'Everyone who has called the clinic and given their name, plus anyone staff added'}
         actions={
           <>
-            <input className="field !h-[34px] !w-60" placeholder="Name, phone or PT-1001" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search patients" />
+            <input className="field !h-[34px] !w-60" placeholder="Name, phone or MRN-1001" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search patients" />
             <button className="btn p" onClick={() => setAdding(true)}>
               <Icon name="plus" className="h-4 w-4" /> Add patient
             </button>
@@ -69,42 +69,65 @@ export function PatientListPage() {
           <EmptyState icon="users" text={term ? `No patient matches “${term}”.` : 'No patients yet. Callers appear here after their first call.'} />
         ) : (
           <div className="scroll">
-            <table className="t">
+            <table className="t patients-table">
               <thead>
                 <tr>
-                  <th>Patient</th>
+                  <th>MRN</th>
+                  <th>Name</th>
+                  <th>Mobile</th>
                   <th>Gender</th>
                   <th>Age</th>
-                  <th>Language</th>
+                  <th title="Saved language">Lang</th>
                   <th>Calls</th>
                   <th>Last call</th>
-                  <th>Open appointments</th>
-                  <th>Details</th>
+                  <th title="Pending or confirmed appointments">Open appointments</th>
+                  <th>More details</th>
                 </tr>
               </thead>
               <tbody>
                 {paged.pageItems.map((p) => (
                   <tr key={p.id}>
+                    <td>{p.patient_code ? <span className="mrn-chip">{p.patient_code}</span> : '—'}</td>
                     <td>
-                      <div className="who">
-                        <Avatar name={p.name} size={34} />
-                        <div>
-                          <b>{p.name}</b>
-                          <small>
-                            {p.patient_code && <>{p.patient_code} · </>}{p.phone_number} · since {formatDate(utcDate(p.created_at).toISOString())}
-                          </small>
-                        </div>
-                      </div>
+                      <Link to="/patients/$id" params={{ id: String(p.id) }} search={{ from: 'patients' }} className="patient-name" title={`Open ${p.name}`}>
+                        {p.name}
+                      </Link>
+                    </td>
+                    <td>
+                      {p.phone_number ? (
+                        <a href={`tel:${p.phone_number}`} className="patient-phone" title={`Call ${p.phone_number}`}>
+                          {p.phone_number}
+                        </a>
+                      ) : (
+                        '—'
+                      )}
                     </td>
                     <td>{p.gender === 'male' ? 'Male' : p.gender === 'female' ? 'Female' : '—'}</td>
                     <td>{p.age != null ? p.age : '—'}</td>
-                    <td>{LANGUAGE_LABELS[p.preferred_language] || p.preferred_language}</td>
+                    <td>
+                      <LanguageTag code={p.preferred_language} />
+                    </td>
                     <td className="font-bold">{p.call_count}</td>
                     <td className="whitespace-nowrap">
                       {p.last_call_at ? friendlyTime(p.last_call_at, true) : '—'}
                       {p.last_call_intent && <small className="block text-ink-muted">{INTENT_LABELS[p.last_call_intent] || p.last_call_intent}</small>}
                     </td>
-                    <td>{p.open_appointments ? <span className="pill violet">{p.open_appointments}</span> : '—'}</td>
+                    <td>
+                      {p.open_appointments ? (
+                        // Opens the patient with the timeline showing only their open appointments
+                        <Link
+                          to="/patients/$id"
+                          params={{ id: String(p.id) }}
+                          search={{ from: 'patients', show: 'open-appointments' }}
+                          className="appt-count"
+                          title={`Show ${p.name}'s ${p.open_appointments} open appointment${p.open_appointments === 1 ? '' : 's'}`}
+                        >
+                          {p.open_appointments}
+                        </Link>
+                      ) : (
+                        '—'
+                      )}
+                    </td>
                     <td>
                       <Link to="/patients/$id" params={{ id: String(p.id) }} search={{ from: 'patients' }} className="btn !px-5">
                         View
@@ -122,5 +145,18 @@ export function PatientListPage() {
 
       {adding && <PatientFormModal open onClose={() => setAdding(false)} onSaved={(p) => navigate({ to: '/patients/$id', params: { id: String(p.id) } })} />}
     </div>
+  )
+}
+
+/** The language as one short letter in its own script (తె, हि, EN); the full name shows on hover. */
+const LANGUAGE_SHORT: Record<string, string> = { te: 'తె', hi: 'हि', en: 'EN' }
+
+function LanguageTag({ code }: { code: string | null | undefined }) {
+  if (!code) return <span className="text-ink-muted">—</span>
+  const name = LANGUAGE_LABELS[code] || code
+  return (
+    <span className={`lang-tag ${code}`} title={name} aria-label={name}>
+      {LANGUAGE_SHORT[code] || code.toUpperCase()}
+    </span>
   )
 }

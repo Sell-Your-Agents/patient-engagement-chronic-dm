@@ -6,6 +6,7 @@ import { DirectCall } from "../lib/directCall";
 import { PlivoCall } from "../lib/plivoCall";
 import { TwilioCall } from "../lib/twilioCall";
 import { apiErrorMessage } from "../hooks/useClinic";
+import { MOBILE_HINT, toIndianMobile } from "../lib/phone";
 import {
   INTENT_LABELS,
   LANGUAGE_LABELS,
@@ -55,6 +56,9 @@ export function CallAgentPage() {
   const [callerNumber, setCallerNumber] = useState("");
   const [record, setRecord] = useState(false);
   const [recordTouched, setRecordTouched] = useState(false);
+  // Optional; when given it must be an Indian mobile number, sent as +91XXXXXXXXXX
+  const callerMobile = toIndianMobile(callerNumber);
+  const callerOk = !callerNumber.trim() || callerMobile !== null;
   const [phase, setPhase] = useState<Phase>("idle");
   const [muted, setMuted] = useState(false);
   const [seconds, setSeconds] = useState(0);
@@ -141,7 +145,7 @@ export function CallAgentPage() {
     }
     const call = new DirectCall({
       token,
-      callerNumber: callerNumber.trim(),
+      callerNumber: callerMobile ?? "",
       announceRecording: record,
       onConnected: ({ callId: id, callSid: sid }) => {
         setCallId(id);
@@ -169,7 +173,7 @@ export function CallAgentPage() {
     const providerName = status.data?.provider === "twilio" ? "Twilio" : "Plivo";
     const Provider = providerName === "Twilio" ? TwilioCall : PlivoCall;
     const call = new Provider({
-      callerNumber: callerNumber.trim(),
+      callerNumber: callerMobile ?? "",
       record,
       onConnected: ({ callSid: sid }) => {
         setCallSid(sid);
@@ -213,6 +217,7 @@ export function CallAgentPage() {
   const setup = status.data;
   const providerLabel = setup.provider === "twilio" ? "Twilio" : "Plivo";
   const inCall = phase === "connecting" || phase === "live";
+  // Setup warnings use `ready`; a bad caller number only disables the call button
   const ready = mode === "direct" ? setup.direct_ready : setup.configured;
 
   return (
@@ -295,11 +300,22 @@ export function CallAgentPage() {
               <input
                 id="caller-number"
                 className="field"
-                placeholder="+91 98765 43210"
+                placeholder="98765 43210"
+                inputMode="tel"
                 value={callerNumber}
                 disabled={inCall}
                 onChange={(e) => setCallerNumber(e.target.value)}
               />
+              {!callerOk && (
+                <small className="mt-1 block text-[11.5px] text-bad">
+                  Enter a {MOBILE_HINT}, or leave it empty.
+                </small>
+              )}
+              {callerMobile && callerMobile !== callerNumber.trim() && (
+                <small className="mt-1 block text-[11.5px] text-ink-muted">
+                  Calls as {callerMobile}
+                </small>
+              )}
               <span className="mt-1 block text-xs text-ink-muted">
                 The agent treats the call as coming from this number, like
                 caller ID on a real call, and offers to use it for the callback.
@@ -345,7 +361,7 @@ export function CallAgentPage() {
               {!inCall ? (
                 <button
                   onClick={mode === "direct" ? startDirect : startReal}
-                  disabled={!ready}
+                  disabled={!ready || !callerOk}
                   className="btn p"
                 >
                   <Icon name="phoneCall" className="h-4 w-4" />

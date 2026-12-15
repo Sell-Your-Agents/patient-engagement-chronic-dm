@@ -236,7 +236,7 @@ type PeekItem = {
 
 const PEEK = 5;
 
-// The patient ID comes first, so two patients with the same name can be told apart
+// The MRN comes first, so two patients with the same name can be told apart
 const joinSub = (parts: (string | null | undefined)[]) => parts.filter(Boolean).join(" · ");
 
 /**
@@ -498,7 +498,7 @@ export function GlobalSearch() {
           } else if (e.key === "Escape") close();
         }}
         aria-label="Search everything or pick a quick action"
-        placeholder="Search name, phone, call or patient ID"
+        placeholder="Search name, phone, call ID or MRN"
         autoComplete="off"
       />
       <kbd>/</kbd>

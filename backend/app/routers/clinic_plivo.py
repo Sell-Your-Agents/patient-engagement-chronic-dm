@@ -33,6 +33,7 @@ from app.models.callback_schedule import (
 from app.routers.twilio_webhook import apply_call_status
 from app.services.agent.call_agent import run_call_stream
 from app.services.agent.context_shared import lookup_caller, set_inbound_recording
+from app.services.phone import clean_caller_number
 from app.services.public_url import public_request_url, public_ws_url
 from app.services.voice import plivo_telephony as plivo
 from app.services.voice.telephony import busy_message_wav, staff_whisper
@@ -73,9 +74,9 @@ def _header(form, name: str) -> str:
 
 
 def _caller_number(raw: str) -> str:
-    """Plivo sends 919876543210; store +919876543210 like the rest of the app."""
-    digits = "".join(c for c in raw if c.isdigit())
-    return f"+{digits}" if digits else ""
+    """Plivo sends 919876543210 and the browser test page what was typed (9876543210); both are saved as
+    +919876543210 like the rest of the app (services/phone.py)."""
+    return clean_caller_number(raw)
 
 
 @router.post("/inbound")
@@ -229,7 +230,10 @@ async def plivo_staff_answer(request: Request, caller: str, fu: int, db: AsyncSe
     plivo.transfer_finished(caller)
 
     whisper = staff_whisper(
-        task.patient_name if task else None, task.reason if task else None, emergency=bool(task and task.kind == KIND_EMERGENCY)
+        task.patient_name if task else None,
+        task.reason if task else None,
+        emergency=bool(task and task.kind == KIND_EMERGENCY),
+        language=call.language if call else None,
     )
     return _xml(plivo.staff_xml(whisper, caller))
 

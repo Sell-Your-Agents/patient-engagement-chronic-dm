@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useEffect, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { useAppointments, useUpdateAppointment, useCreateAppointment, type Appointment } from '../hooks/useAppointments'
 import { useDoctors, type Doctor } from '../hooks/useClinic'
@@ -22,6 +22,7 @@ import { toast, errorText } from '../components/toast'
 import { Icon } from '../components/Icon'
 import { savedAndHeard } from '../hooks/useFollowUps'
 import { matchAppointment } from '../lib/search'
+import { MOBILE_HINT, toIndianMobile } from '../lib/phone'
 import { backTarget, useListState, useOnChange, useScrollMemory, type From } from '../lib/backNav'
 import { LANGUAGE_LABELS } from '../hooks/useCalls'
 import { AppointmentCalendar, CalendarToolbar, ViewToggle, useAppointmentsView } from '../components/AppointmentCalendar'
@@ -409,6 +410,18 @@ export function AppointmentsPage() {
                         <td>
                           <b className={`person-name ${label.length > 22 ? 'long' : ''}`}>{label}</b>
                           {said && <span className="said-as">Name said on the call: {said}</span>}
+                          {a.patient_code && a.patient_id && (
+                            <Link
+                              to="/patients/$id"
+                              params={{ id: String(a.patient_id) }}
+                              search={{ from: 'appointments' }}
+                              onClick={(e) => e.stopPropagation()}
+                              className="block w-fit whitespace-nowrap text-[12px] font-bold text-brand hover:underline"
+                              title={`Open patient ${a.patient_code}`}
+                            >
+                              {a.patient_code}
+                            </Link>
+                          )}
                           <small className="block whitespace-nowrap text-ink-soft">{a.phone_number || 'No number'}</small>
                         </td>
                         <td>
@@ -684,8 +697,16 @@ function AppointmentHistory({ a }: { a: Appointment }) {
 /** What opens under a row: the details with the call button beside them, then the full story of the call across the whole width. */
 function AppointmentNotes({ a, doctorHours }: { a: Appointment; doctorHours: string | null }) {
   const { name, said } = savedAndHeard(a)
-  const facts: [string, string | null | undefined][] = [
+  const facts: [string, ReactNode][] = [
     ['Patient', [name, a.phone_number].filter(Boolean).join(' · ')],
+    [
+      'MRN',
+      a.patient_code && a.patient_id ? (
+        <Link to="/patients/$id" params={{ id: String(a.patient_id) }} search={{ from: 'appointments' }} className="text-brand hover:underline" title={`Open patient ${a.patient_code}`}>
+          {a.patient_code}
+        </Link>
+      ) : null,
+    ],
     ['Name said on the call', said],
     ['Gender', a.patient_gender ? sentenceCase(a.patient_gender) : null],
     ['Who booked', a.patient_relation ? (a.patient_relation === 'self' ? 'The patient themselves' : `The patient's ${a.patient_relation}`) : null],
@@ -885,13 +906,15 @@ function CreateModal({ doctors, onClose }: { doctors: Doctor[]; onClose: () => v
   const [doctorId, setDoctorId] = useState<number | null>(null)
   const [visit, setVisit] = useState('')
   const [err, setErr] = useState<string | null>(null)
-  const valid = name.trim() && /^\+?[0-9 ()-]{7,20}$/.test(phone.trim()) && visitOk(doctors, doctorId, visit)
+  // Saved as +91XXXXXXXXXX (lib/phone.ts, same rule as the backend)
+  const mobile = toIndianMobile(phone)
+  const valid = name.trim() && mobile !== null && visitOk(doctors, doctorId, visit)
 
   const save = () => {
     if (!valid) return
     setErr(null)
     create.mutate(
-      { patient_name: name.trim(), phone_number: phone.trim(), doctor_id: doctorId!, start_at: visit, reason: reason.trim() || undefined, confirmed: true },
+      { patient_name: name.trim(), phone_number: mobile!, doctor_id: doctorId!, start_at: visit, reason: reason.trim() || undefined, confirmed: true },
       {
         onSuccess: () => {
           toast.success('Appointment booked', name.trim())
@@ -912,7 +935,9 @@ function CreateModal({ doctors, onClose }: { doctors: Doctor[]; onClose: () => v
           </label>
           <label>
             <span className="lbl mb-1.5 block">Phone</span>
-            <input className="field" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="98765 43210" />
+            <input className="field" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="98765 43210" inputMode="tel" />
+            {phone && !mobile && <small className="mt-1 block text-[11.5px] text-bad">Enter a {MOBILE_HINT}.</small>}
+            {mobile && mobile !== phone.trim() && <small className="mt-1 block text-[11.5px] text-ink-muted">Saved as {mobile}</small>}
           </label>
         </div>
         <label className="block">

@@ -93,7 +93,7 @@ class AppointmentResponse(BaseModel):
     call_language: Optional[str] = None
     # The name saved on the patient record (patient_name is the name as heard on the call)
     patient_saved_name: Optional[str] = None
-    # The patient's unique patient ID (PT-1003); null for callers not saved as a patient
+    # The patient's unique MRN (MRN-1003); null for callers not saved as a patient
     patient_code: Optional[str] = None
     # Later calls that moved or cancelled this appointment (the booking call is call_log_id), oldest first
     related_calls: List["RelatedCall"] = []

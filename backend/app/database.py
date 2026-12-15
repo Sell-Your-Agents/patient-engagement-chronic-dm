@@ -63,6 +63,8 @@ AsyncSessionLocal = async_sessionmaker(engine, class_=AsyncSession, expire_on_co
 _NEW_COLUMNS = {
     "call_logs": {
         "recording_sid": "VARCHAR(40)",
+        # SS-1123 (1000 + id); filled for old rows and made unique by _call_refs
+        "call_ref": "VARCHAR(20)",
     },
     "appointments": {
         "change_note": "VARCHAR(300)",
@@ -77,7 +79,7 @@ _NEW_COLUMNS = {
     "patients": {
         "gender": "VARCHAR(10)",
         "age": "INTEGER",
-        # PT-1003; filled for old rows and made unique by _patient_codes
+        # MRN-1003; filled for old rows (old PT- codes renamed) and made unique by _patient_codes
         "patient_code": "VARCHAR(20)",
     },
     "follow_ups": {
@@ -100,17 +102,37 @@ def _add_new_columns(sync_conn) -> None:
 
 
 def _patient_codes(sync_conn) -> None:
-    """Give every patient without one its patient ID (PT-<1000 + id>, as models/patient.py makes for new
-    rows), then make the column unique. Safe on every start; on a new database create_all already made
-    the same unique index, so that step does nothing."""
-    from app.models.patient import PATIENT_CODE_OFFSET, PATIENT_CODE_PREFIX
+    """Rename old patient IDs (PT-1003 -> MRN-1003), give every patient without one its MRN (MRN-<1000 + id>,
+    as models/patient.py makes for new rows), then make the column unique. Safe on every start; on a new
+    database create_all already made the same unique index, so that step does nothing."""
+    from app.models.patient import OLD_PATIENT_CODE_PREFIX, PATIENT_CODE_OFFSET, PATIENT_CODE_PREFIX
 
-    # Constants inlined (not bound): asyncpg cannot type an untyped parameter in "||"
+    # Constants inlined (not bound): asyncpg cannot type an untyped parameter in "||".
+    # Same number, new prefix, so the renamed codes stay unique.
+    old_len = len(OLD_PATIENT_CODE_PREFIX)
+    sync_conn.execute(text(
+        f"UPDATE patients SET patient_code = '{PATIENT_CODE_PREFIX}' || SUBSTR(patient_code, {old_len + 1}) "
+        f"WHERE patient_code LIKE '{OLD_PATIENT_CODE_PREFIX}%'"
+    ))
     sync_conn.execute(text(
         f"UPDATE patients SET patient_code = '{PATIENT_CODE_PREFIX}' || CAST(id + {int(PATIENT_CODE_OFFSET)} AS VARCHAR(12)) "
         "WHERE patient_code IS NULL"
     ))
     sync_conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_patients_patient_code ON patients (patient_code)"))
+
+
+def _call_refs(sync_conn) -> None:
+    """Give every call without one its call ID (SS-<1000 + id>, as models/call_log.py makes for new rows),
+    then make the column unique. Safe on every start; on a new database create_all already made the same
+    unique index, so that step does nothing."""
+    from app.models.call_log import CALL_REF_OFFSET, CALL_REF_PREFIX
+
+    # Constants inlined (not bound): asyncpg cannot type an untyped parameter in "||"
+    sync_conn.execute(text(
+        f"UPDATE call_logs SET call_ref = '{CALL_REF_PREFIX}' || CAST(id + {int(CALL_REF_OFFSET)} AS VARCHAR(12)) "
+        "WHERE call_ref IS NULL"
+    ))
+    sync_conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_call_logs_call_ref ON call_logs (call_ref)"))
 
 
 def _patients_share_phones(sync_conn) -> None:
@@ -152,6 +174,7 @@ async def init_db():
         await conn.run_sync(_add_new_columns)
         await conn.run_sync(Base.metadata.create_all)
         await conn.run_sync(_patient_codes)
+        await conn.run_sync(_call_refs)
         await conn.run_sync(_patients_share_phones)
     await _backfill_appointment_events()
 

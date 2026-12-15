@@ -76,6 +76,17 @@ async def lifespan(app: FastAPI):
         if closed:
             logger.info(f"Closed {closed} call(s) left in progress by a previous run")
 
+    # Older appointments saved before each booking got its own patient: link them, so they show a patient ID (MRN)
+    from app.services.agent.call_finalizer import link_unlinked_appointments
+
+    try:
+        async with AsyncSessionLocal() as db:
+            linked = await link_unlinked_appointments(db)
+            if linked:
+                logger.info(f"Linked {linked} older appointment(s) to their patient")
+    except Exception as exc:
+        logger.error(f"Could not link older appointments to patients: {exc}", exc_info=True)
+
     _log_telephony_setup()
 
     yield

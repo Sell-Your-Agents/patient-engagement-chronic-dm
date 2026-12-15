@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useCreatePatient, useUpdatePatient, type Patient } from '../hooks/usePatients'
 import { Modal, Spinner } from './ui'
 import { toast, errorText } from './toast'
+import { MOBILE_HINT, toIndianMobile } from '../lib/phone'
 
 const LANGUAGES: [string, string][] = [
   ['en', 'English'],
@@ -29,7 +30,11 @@ export function PatientFormModal({ open, onClose, patient, onSaved }: { open: bo
   const [error, setError] = useState<string | null>(null)
 
   const busy = create.isPending || update.isPending
-  const phoneOk = /^\+?[0-9 ()-]{7,20}$/.test(phone.trim())
+  // Saved as +91XXXXXXXXXX. When editing, an unchanged number is left as it is (an old caller ID may not be a
+  // mobile number) and only a new one must be a valid mobile number.
+  const phoneChanged = !editing || phone.trim() !== (patient?.phone_number || '')
+  const mobile = toIndianMobile(phone)
+  const phoneOk = !phoneChanged || mobile !== null
   // Empty = not known
   const ageOk = age.trim() === '' || (/^\d{1,3}$/.test(age.trim()) && Number(age) <= 130)
   const valid = name.trim() && phoneOk && ageOk
@@ -40,7 +45,7 @@ export function PatientFormModal({ open, onClose, patient, onSaved }: { open: bo
     setError(null)
     const data = {
       name: name.trim(),
-      phone_number: phone.trim(),
+      ...(phoneChanged ? { phone_number: mobile! } : {}),
       preferred_language: lang,
       gender,
       age: age.trim() === '' ? null : Number(age),
@@ -55,7 +60,8 @@ export function PatientFormModal({ open, onClose, patient, onSaved }: { open: bo
       onError: (err: unknown) => setError(errorText(err, 'Could not save. Check the phone number is not already used by another patient.')),
     }
     if (editing && patient) update.mutate({ id: patient.id, updates: data }, done)
-    else create.mutate(data, done)
+    // A new patient always has a changed (and so valid) number
+    else create.mutate({ ...data, phone_number: mobile! }, done)
   }
 
   return (
@@ -68,8 +74,9 @@ export function PatientFormModal({ open, onClose, patient, onSaved }: { open: bo
         <div className="grid grid-cols-2 gap-3">
           <label>
             <span className="lbl mb-1.5 block">Phone</span>
-            <input className="field" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="98765 43210" required />
-            {phone && !phoneOk && <small className="mt-1 block text-[11.5px] text-bad">Enter a valid phone number.</small>}
+            <input className="field" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="98765 43210" inputMode="tel" required />
+            {phone && !phoneOk && <small className="mt-1 block text-[11.5px] text-bad">Enter a {MOBILE_HINT}.</small>}
+            {phoneChanged && mobile && mobile !== phone.trim() && <small className="mt-1 block text-[11.5px] text-ink-muted">Saved as {mobile}</small>}
           </label>
           <label>
             <span className="lbl mb-1.5 block">Preferred language</span>

@@ -18,6 +18,7 @@ from app.models.knowledge import KNOWLEDGE_CATEGORIES, ClinicKnowledge
 from app.models.user import User
 from app.services.agent import emergency_settings
 from app.services.agent.context_shared import LANGUAGE_NAMES, offered_languages
+from app.services.phone import INVALID_MOBILE, indian_mobile
 from app.services.scheduling.clinic_scheduling import clinic_now
 from app.services.voice.telephony import twilio_configured
 
@@ -28,17 +29,23 @@ router = APIRouter(prefix="/api/clinic", tags=["clinic"])
 HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
-def normalize_phone(raw: str) -> str:
-    """Return an E.164 number; bare 10-digit numbers are treated as Indian (+91)."""
-    digits = re.sub(r"[^\d+]", "", raw.strip())
-    if digits.startswith("+"):
-        number = "+" + re.sub(r"\D", "", digits)
-    elif len(digits) == 10:
-        number = "+91" + digits
-    elif len(digits) == 12 and digits.startswith("91"):
-        number = "+" + digits
-    else:
-        number = "+" + digits
+def normalize_phone(raw: str, mobile_only: bool = True) -> str:
+    """A number staff typed, as it is saved.
+
+    mobile_only (patients, appointments, follow-ups): an Indian mobile number, written any common way
+    (9876543210, +91 98765 43210, 09876543210), saved as +919876543210; anything else is refused.
+    mobile_only=False (clinic settings, where a landline or a short number may be right): an Indian mobile
+    number is still saved as +91XXXXXXXXXX; another number is kept as + and 8 to 15 digits.
+    """
+    mobile = indian_mobile(raw)
+    if mobile:
+        return mobile
+    if mobile_only:
+        raise HTTPException(status_code=400, detail=INVALID_MOBILE)
+    digits = re.sub(r"\D", "", raw or "")
+    if digits.startswith("0") and not (raw or "").strip().startswith("+"):
+        digits = "91" + digits.lstrip("0")  # an Indian landline with its 0 (040 2345 6789 -> +914023456789)
+    number = "+" + digits
     if not re.fullmatch(r"\+\d{8,15}", number):
         raise HTTPException(status_code=400, detail="Enter a valid phone number, e.g. +919876543210")
     return number
@@ -122,8 +129,8 @@ async def save_emergency_settings(
     for h in data.hours:
         if h.open and h.start >= h.end:
             raise HTTPException(status_code=400, detail="Closing time must be after opening time")
-    doctor_number = normalize_phone(data.doctor_number) if data.doctor_number.strip() else ""
-    emergency_number = normalize_phone(data.emergency_number) if data.emergency_number.strip() else ""
+    doctor_number = normalize_phone(data.doctor_number, mobile_only=False) if data.doctor_number.strip() else ""
+    emergency_number = normalize_phone(data.emergency_number, mobile_only=False) if data.emergency_number.strip() else ""
     if data.contact_choice == CONTACT_DOCTOR and not doctor_number:
         raise HTTPException(status_code=400, detail="Enter the doctor's number, or choose the emergency number")
 

@@ -39,14 +39,20 @@ CALLER_HINT_KNOWN = (
 )
 CALLER_HINT_UNKNOWN = "You do not know the caller's name yet."
 
+# An emergency reported from this number in the last few days: always brought up first on the next call
+RECENT_EMERGENCY_BLOCK = """RECENT EMERGENCY FROM THIS NUMBER (most recent first)
+{emergencies}
+"""
+
 # Earlier calls from the same number (summaries saved after each call), and what is still open for it
 PREVIOUS_CALLS_BLOCK = """
-EARLIER CALLS FROM THIS NUMBER (most recent first; summaries written after each call)
+{emergencies}EARLIER CALLS FROM THIS NUMBER (most recent first; summaries written after each call)
 {calls}
 STILL OPEN FOR THIS NUMBER
 {open_items}
 HOW TO USE THIS
 - These are the calls made from the number the caller is phoning from right now. You may talk about them only with a caller who confirms they are the person from those calls (or the patient they were about).
+- EMERGENCY FIRST: if RECENT EMERGENCY is listed above, that comes before everything else from earlier calls. If the caller says yes to the emergency question (or describes an emergency now), follow THE EMERGENCY FLOW as usual. Otherwise, right after the emergency question (or straight after the greeting if this call has none), first ask kindly, in one short sentence, how the patient is now, using the name if you have it. For example: "Last time you told us about your father's chest pain. How is he feeling now?" Listen and respond with care. If they say it is serious or getting worse now, follow THE EMERGENCY FLOW. Only after that, bring up any other item (STILL OPEN, the last call), one at a time, or simply help with what the caller wants. Do not ask about the emergency again in this call once they have answered.
 - PICK UP WHERE IT WAS LEFT: if STILL OPEN has an item, or the most recent call above was within the last 24 hours and ended with something unfinished (for example the caller said they would call back after checking something), then at the start of the conversation (right after the emergency question, if this call has one) ask in one short sentence whether they are calling about that, instead of "How may I help you today?". For example: "Are you calling about your brother's appointment from your earlier call?" If they say no, help them normally.
 - The same phone can be used by family members, so when you bring up an earlier call, first check who is calling, for example: "Am I speaking with <name>?" or "Are you calling about the question you asked us earlier?"
 - If they confirm, continue from there: do not ask again for details already given. If they asked something before that is still open, mention that the clinic team has it.
