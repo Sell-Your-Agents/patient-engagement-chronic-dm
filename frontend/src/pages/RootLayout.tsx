@@ -245,6 +245,7 @@ function AppShell() {
         <div className="navlbl">Workspace</div>
         <nav className="sidenav" aria-label="Main">
           {NAV_ITEMS.map(navLink)}
+          {navLink(SETTINGS_ITEM)}
         </nav>
         <div className="side-foot">
           <button

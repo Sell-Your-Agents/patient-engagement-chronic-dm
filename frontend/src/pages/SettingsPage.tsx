@@ -4,6 +4,7 @@ import { useClinicInfo } from '../hooks/useClinic'
 import { Icon, type IconName } from '../components/Icon'
 import { PageHeader, Panel, Avatar } from '../components/ui'
 import { toast } from '../components/toast'
+import { EmergencySettingsPanel } from '../components/EmergencySettingsPanel'
 
 const ACCENTS: { key: Accent; name: string; note: string; color: string; tint: string }[] = [
   { key: 'green', name: 'Green & white', note: 'Clinic green', color: '#0f8f87', tint: '#e6f4f3' },
@@ -35,7 +36,11 @@ export function SettingsPage() {
 
   return (
     <div>
-      <PageHeader title="Settings" subtitle="Appearance is saved on this device." />
+      <PageHeader title="Settings" subtitle="Emergency handling is saved for the clinic; appearance is saved on this device." />
+
+      <div className="mb-3.5">
+        <EmergencySettingsPanel />
+      </div>
 
       <div className="grid g2 mb-3.5">
         <Panel title="Colour theme" subtitle="Accent used for buttons, the active page and charts">

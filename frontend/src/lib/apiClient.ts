@@ -346,6 +346,16 @@ class ApiClient {
     return response.data
   }
 
+  async getEmergencySettings() {
+    const response = await this.client.get('/clinic/emergency-settings')
+    return response.data
+  }
+
+  async saveEmergencySettings(data: unknown) {
+    const response = await this.client.put('/clinic/emergency-settings', data)
+    return response.data
+  }
+
   async listClinicDoctors() {
     const response = await this.client.get('/clinic/doctors')
     return response.data

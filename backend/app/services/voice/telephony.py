@@ -29,6 +29,7 @@ from typing import Dict, Optional
 from urllib.parse import urlencode
 
 from app.config import get_settings
+from app.services.agent import emergency_settings
 from app.services.voice import plivo_telephony
 
 logger = logging.getLogger(__name__)
@@ -45,11 +46,11 @@ BUSY_MESSAGES = {
 }
 # Emergency transfer that nobody picked up: send the caller to the emergency number ({number}, spaced out)
 EMERGENCY_BUSY_MESSAGES = {
-    "en": "Sorry, our reception team could not pick up right now. If this is a medical emergency, please hang up and "
+    "en": "Sorry, our clinic team could not pick up right now. If this is a medical emergency, please hang up and "
           "call {number} immediately. Again, {number}. Our clinic team has your details and will call you back as soon as possible.",
-    "hi": "माफ़ कीजिए, अभी हमारी रिसेप्शन टीम फ़ोन नहीं उठा पाई। अगर यह मेडिकल इमरजेंसी है, तो कृपया फ़ोन रखकर तुरंत "
+    "hi": "माफ़ कीजिए, अभी हमारी क्लिनिक टीम फ़ोन नहीं उठा पाई। अगर यह मेडिकल इमरजेंसी है, तो कृपया फ़ोन रखकर तुरंत "
           "{number} पर कॉल करें। फिर से, {number}। हमारी क्लिनिक टीम के पास आपकी जानकारी है, वे जल्द से जल्द आपको कॉल करेंगे।",
-    "te": "సారీ, ఇప్పుడు మా రిసెప్షన్ టీమ్ ఫోన్ ఎత్తలేకపోయారు. ఇది మెడికల్ ఎమర్జెన్సీ అయితే, దయచేసి ఫోన్ పెట్టేసి వెంటనే "
+    "te": "సారీ, ఇప్పుడు మా క్లినిక్ టీమ్ ఫోన్ ఎత్తలేకపోయారు. ఇది మెడికల్ ఎమర్జెన్సీ అయితే, దయచేసి ఫోన్ పెట్టేసి వెంటనే "
           "{number} కి కాల్ చేయండి. మళ్ళీ, {number}. మా క్లినిక్ టీమ్ దగ్గర మీ వివరాలు ఉన్నాయి, వీలైనంత త్వరగా మీకు కాల్ చేస్తారు.",
 }
 LANGUAGE_DIGITS = {"te": "1", "hi": "2", "en": "3"}
@@ -64,7 +65,7 @@ def spaced_digits(number: str) -> str:
 def busy_message(language: str, emergency: bool = False) -> str:
     language = language if language in BUSY_MESSAGES else "en"
     if emergency:
-        return EMERGENCY_BUSY_MESSAGES[language].format(number=spaced_digits(settings.emergency_number))
+        return EMERGENCY_BUSY_MESSAGES[language].format(number=spaced_digits(emergency_settings.spoken_number()))
     return BUSY_MESSAGES[language]
 
 
@@ -95,11 +96,12 @@ def is_phone_call(call_sid: Optional[str]) -> bool:
     return is_twilio_call(call_sid) or is_plivo_call(call_sid)
 
 
-def can_transfer(call_sid: Optional[str]) -> bool:
-    """A live transfer needs a front-desk number, a clinic number to call from, and a real phone call."""
+def can_transfer(call_sid: Optional[str], to: Optional[str] = None) -> bool:
+    """A live transfer needs a number to ring (default: the front desk), a clinic number to call from,
+    and a real phone call."""
     if is_plivo_call(call_sid):
-        return plivo_telephony.can_transfer()
-    return bool(settings.human_transfer_number and settings.twilio_phone_number) and is_twilio_call(call_sid)
+        return plivo_telephony.can_transfer(to)
+    return bool((to or settings.human_transfer_number) and settings.twilio_phone_number) and is_twilio_call(call_sid)
 
 
 def _client():
@@ -191,14 +193,17 @@ async def transfer_call(
 ) -> bool:
     """Put the caller on hold music and ring the front desk. False if the transfer could not start.
 
-    emergency: the caller reported an emergency; staff hear that first, and if nobody picks up the
-    caller is told to call the emergency number (the routes read it from the follow-up's kind).
+    emergency: the caller reported an emergency; it rings the number selected in Settings (a little
+    longer than the front desk), staff hear that first, and if nobody picks up the caller is told to
+    call the emergency number (the routes read it from the follow-up's kind).
     """
-    if not can_transfer(call_sid):
+    to = emergency_settings.forward_number() if emergency else settings.human_transfer_number
+    ring_seconds = settings.emergency_transfer_ring_seconds if emergency else settings.human_transfer_ring_seconds
+    if not can_transfer(call_sid, to):
         return False
     language = language if language in BUSY_MESSAGES else "en"
     if is_plivo_call(call_sid):
-        return await plivo_telephony.transfer_call(call_sid, follow_up_id, language)
+        return await plivo_telephony.transfer_call(call_sid, follow_up_id, language, to, ring_seconds)
     from twilio.twiml.voice_response import Dial, VoiceResponse
 
     client = _client()
@@ -213,10 +218,10 @@ async def transfer_call(
     try:
         await asyncio.to_thread(
             client.calls.create,
-            to=settings.human_transfer_number,
+            to=to,
             from_=settings.twilio_phone_number,
             twiml=str(staff),
-            timeout=settings.human_transfer_ring_seconds,
+            timeout=ring_seconds,
             status_callback=_url("/twilio/clinic/transfer-status", caller=call_sid, fu=follow_up_id, lang=language),
             status_callback_event=["answered", "completed"],
             status_callback_method="POST",
@@ -242,7 +247,7 @@ async def transfer_call(
     except Exception as exc:
         logger.error(f"[{call_sid}] Could not put the caller on hold: {exc}")
         return False
-    logger.info(f"[{call_sid}] On hold; ringing the front desk for {settings.human_transfer_ring_seconds}s")
+    logger.info(f"[{call_sid}] On hold; ringing {to} for {ring_seconds}s")
     return True
 
 
@@ -274,7 +279,7 @@ async def play_busy_message(call_sid: str, language: str, emergency: bool = Fals
 async def busy_message_wav(language: str, emergency: bool = False) -> bytes:
     """The busy message as a WAV file in Maya's voice (Sarvam), cached per language (and emergency or not)."""
     language = language if language in BUSY_MESSAGES else "en"
-    key = f"{language}:{'em' if emergency else 'busy'}"
+    key = f"{language}:{'em' + emergency_settings.spoken_number() if emergency else 'busy'}"
     if key not in _busy_audio_cache:
         from app.services.voice.sarvam_tts_service import text_to_mulaw
 

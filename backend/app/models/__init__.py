@@ -6,6 +6,7 @@ from app.models.call_log import CallLog, CallTurn
 from app.models.appointment import Appointment
 from app.models.callback_schedule import FollowUp
 from app.models.notification import NotificationClear, NotificationRead
+from app.models.clinic_settings import ClinicSettings
 
 __all__ = [
     "User",
@@ -18,4 +19,5 @@ __all__ = [
     "FollowUp",
     "NotificationRead",
     "NotificationClear",
+    "ClinicSettings",
 ]

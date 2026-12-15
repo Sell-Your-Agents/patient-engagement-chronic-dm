@@ -36,8 +36,9 @@ def configured() -> bool:
     return bool(settings.plivo_auth_id and settings.plivo_auth_token)
 
 
-def can_transfer() -> bool:
-    return configured() and bool(settings.human_transfer_number and settings.plivo_phone_number)
+def can_transfer(to: Optional[str] = None) -> bool:
+    """to: the number to ring (default: the front desk, HUMAN_TRANSFER_NUMBER)."""
+    return configured() and bool((to or settings.human_transfer_number) and settings.plivo_phone_number)
 
 
 def _client():
@@ -126,21 +127,25 @@ async def fetch_recording(recording_url: str) -> bytes:
 
 # ---------- Transfer to the front desk ----------
 
-async def transfer_call(call_uuid: str, follow_up_id: int, language: str) -> bool:
-    """Ring the front desk and put the caller on hold music. False if the transfer could not start."""
-    if not can_transfer():
+async def transfer_call(
+    call_uuid: str, follow_up_id: int, language: str, to: Optional[str] = None, ring_seconds: Optional[int] = None
+) -> bool:
+    """Ring the front desk (or `to`) and put the caller on hold music. False if the transfer could not start."""
+    to = to or settings.human_transfer_number
+    ring_seconds = ring_seconds or settings.human_transfer_ring_seconds
+    if not can_transfer(to):
         return False
     client = _client()
     try:
         await asyncio.to_thread(
             client.calls.create,
             _number(settings.plivo_phone_number),
-            _number(settings.human_transfer_number),
+            _number(to),
             url("/staff-answer", caller=call_uuid, fu=follow_up_id),
             answer_method="POST",
             hangup_url=url("/transfer-status", caller=call_uuid, fu=follow_up_id, lang=language),
             hangup_method="POST",
-            ring_timeout=settings.human_transfer_ring_seconds,
+            ring_timeout=ring_seconds,
         )
     except Exception as exc:
         logger.error(f"[{call_uuid}] Could not ring the front desk: {exc}")
@@ -155,7 +160,7 @@ async def transfer_call(call_uuid: str, follow_up_id: int, language: str) -> boo
         _transferring.discard(call_uuid)
         logger.error(f"[{call_uuid}] Could not put the caller on hold: {exc}")
         return False
-    logger.info(f"[{call_uuid}] On hold; ringing the front desk for {settings.human_transfer_ring_seconds}s")
+    logger.info(f"[{call_uuid}] On hold; ringing {to} for {ring_seconds}s")
     return True
 
 

@@ -23,9 +23,13 @@ from app.prompts.inbound_prompts import (
     CALLER_HINT_UNKNOWN,
     CONTACT_RULE_KNOWN,
     CONTACT_RULE_UNKNOWN,
-    GREETING_KNOWN,
     EMERGENCY_RULE_NO_TRANSFER,
+    EMERGENCY_RULE_OPEN_HOURS,
     EMERGENCY_RULE_TRANSFER,
+    EMERGENCY_STEP_ASKED,
+    EMERGENCY_STEP_NOT_ASKED,
+    GREETING_KNOWN,
+    GREETING_KNOWN_NO_EMERGENCY,
     HUMAN_RULE_REQUEST,
     HUMAN_RULE_TRANSFER,
     NO_PREVIOUS_CALLS_BLOCK,
@@ -37,6 +41,7 @@ from app.prompts.inbound_prompts import (
     UPCOMING_APPOINTMENTS_NO_NUMBER,
     UPCOMING_APPOINTMENTS_NONE,
 )
+from app.services.agent import emergency_settings
 from app.services.agent.context_shared import (
     CAP_APPOINTMENT_CHANGE,
     CAP_APPOINTMENT_REQUEST,
@@ -140,15 +145,18 @@ def _spoken_number(phone_number: str) -> str:
     return f"a number ending in {' '.join(digits[-4:])}" if len(digits) >= 4 else "their phone"
 
 
-def _greeting_parts(call: CallLog, patient: Optional[Patient] = None) -> Tuple[List[Tuple[str, str]], Optional[str]]:
+def _greeting_parts(
+    call: CallLog, patient: Optional[Patient] = None, ask_emergency: bool = True
+) -> Tuple[List[Tuple[str, str]], Optional[str]]:
     """Opening line parts, and the language to start in (None = ask the caller).
 
     A saved patient is greeted straight away in their saved language; anyone else is asked.
+    ask_emergency: end a saved patient's / one-language greeting with the emergency question (else "How may I help you today?").
     """
     langs = offered_languages()
     saved = patient.preferred_language if patient else None
     if saved in langs and len(langs) > 1:
-        line = GREETING_KNOWN[saved].format(
+        line = (GREETING_KNOWN if ask_emergency else GREETING_KNOWN_NO_EMERGENCY)[saved].format(
             org_name=settings.clinic_name, agent_name=settings.clinic_agent_name, recording_line=recording_line(call, saved)
         )
         return [(one_line(line), saved)], saved
@@ -159,7 +167,9 @@ def _greeting_parts(call: CallLog, patient: Optional[Patient] = None) -> Tuple[L
     )
     if len(langs) == 1:
         # One language only: no need to ask
-        english = english.rsplit(" Would you like", 1)[0] + " Are you experiencing a medical emergency?"
+        english = english.rsplit(" Would you like", 1)[0] + (
+            " Are you experiencing a medical emergency?" if ask_emergency else " How may I help you today?"
+        )
         return [(one_line(english), langs[0])], langs[0]
     names = {"en": "English", "hi": "Hindi", "te": "Telugu"}
     offered = [names[code] for code in langs]
@@ -242,14 +252,27 @@ async def _history_block(db: AsyncSession, call: CallLog) -> str:
 async def build_inbound_context(db: AsyncSession, call: CallLog, patient: Optional[Patient]) -> CallContext:
     """Someone phoned the clinic number (a real phone, or a test call from the browser)."""
     phone = call.phone_number or ""
+    await emergency_settings.load(db)
+    # Is the emergency question asked on this call (always mode, or the clinic is closed)? If so an emergency
+    # is put through to the number selected in Settings, when this call can be transferred
+    ask_emergency = emergency_settings.asks_emergency_question()
+    forward_emergency = ask_emergency and can_transfer(call.call_sid, emergency_settings.forward_number())
+    emergency_number = emergency_settings.spoken_number()
+    if forward_emergency:
+        emergency_rule = EMERGENCY_RULE_TRANSFER
+    elif ask_emergency:
+        emergency_rule = EMERGENCY_RULE_NO_TRANSFER.format(emergency_number=emergency_number)
+    else:
+        emergency_rule = EMERGENCY_RULE_OPEN_HOURS.format(emergency_number=emergency_number)
     callback_hours = (
         f" between {spoken_hhmm(settings.staff_callback_start)} and {spoken_hhmm(settings.staff_callback_end)}"
     )
     prompt = RECEPTIONIST_PROMPT.format(
         agent_name=settings.clinic_agent_name,
         org_name=settings.clinic_name,
-        emergency_number=settings.emergency_number,
+        emergency_number=emergency_number,
         ambulance_number=settings.ambulance_number,
+        emergency_step=EMERGENCY_STEP_ASKED if ask_emergency else EMERGENCY_STEP_NOT_ASKED,
         now=now_text(),
         phone_text=phone or "not available",
         caller_hint=CALLER_HINT_KNOWN.format(name=patient.name) if patient else CALLER_HINT_UNKNOWN,
@@ -262,16 +285,16 @@ async def build_inbound_context(db: AsyncSession, call: CallLog, patient: Option
         booking_rule=BOOKING_RULE_PENDING,
         callback_hours=callback_hours,
         human_rule=HUMAN_RULE_TRANSFER if can_transfer(call.call_sid) else HUMAN_RULE_REQUEST.format(callback_hours=callback_hours),
-        emergency_rule=EMERGENCY_RULE_TRANSFER if can_transfer(call.call_sid)
-        else EMERGENCY_RULE_NO_TRANSFER.format(emergency_number=settings.emergency_number),
+        emergency_rule=emergency_rule,
         doctor_blocks=await _doctor_blocks(db),
         knowledge_blocks=await _knowledge_blocks(db),
     )
-    parts, language = _greeting_parts(call, patient)
+    parts, language = _greeting_parts(call, patient, ask_emergency)
     return CallContext(
         system_prompt=prompt + shared_rules(),
         greeting_parts=parts,
         capabilities=INBOUND_CAPABILITIES,
         patient=patient,
         language=language,
+        emergency_forward=forward_emergency,
     )

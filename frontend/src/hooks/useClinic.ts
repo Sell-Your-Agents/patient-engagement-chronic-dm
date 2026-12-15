@@ -17,6 +17,35 @@ export interface ClinicInfo {
   human_transfer: boolean
 }
 
+export interface HoursDay {
+  /** 0 = Monday … 6 = Sunday */
+  day: number
+  open: boolean
+  /** "HH:MM", clinic time */
+  start: string
+  end: string
+}
+
+export interface EmergencySettings {
+  /** always = the emergency question on every call; after_hours = only while the clinic is closed */
+  emergency_mode: 'always' | 'after_hours'
+  /** Which number an emergency call is forwarded to */
+  contact_choice: 'doctor' | 'emergency'
+  doctor_number: string
+  emergency_number: string
+  /** Told to callers when no emergency number is saved */
+  default_emergency_number: string
+  hours: HoursDay[]
+  is_open_now: boolean
+  /** false until staff save once */
+  saved: boolean
+}
+
+export type EmergencySettingsInput = Pick<
+  EmergencySettings,
+  'emergency_mode' | 'contact_choice' | 'doctor_number' | 'emergency_number' | 'hours'
+>
+
 export interface Doctor {
   id: number
   name: string
@@ -53,6 +82,24 @@ export function useClinicInfo() {
     queryKey: ['clinic', 'info'],
     queryFn: async () => (await apiClient.getClinicInfo()) as ClinicInfo,
     staleTime: 5 * 60 * 1000,
+  })
+}
+
+export function useEmergencySettings() {
+  return useQuery({
+    queryKey: ['clinic', 'emergency-settings'],
+    queryFn: async () => (await apiClient.getEmergencySettings()) as EmergencySettings,
+  })
+}
+
+export function useSaveEmergencySettings() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (data: EmergencySettingsInput) => apiClient.saveEmergencySettings(data) as Promise<EmergencySettings>,
+    onSuccess: (saved) => {
+      qc.setQueryData(['clinic', 'emergency-settings'], saved)
+      qc.invalidateQueries({ queryKey: ['clinic', 'info'] })
+    },
   })
 }
 

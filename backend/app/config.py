@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     # Works on phone calls and "Through Twilio" browser calls, not on direct browser tests.
     human_transfer_number: str = ""
     human_transfer_ring_seconds: int = 15
+    # An emergency is forwarded to the number selected in Settings; it rings a little longer
+    emergency_transfer_ring_seconds: int = 25
     # Hold music played while the front desk rings (an mp3/wav URL Twilio can fetch)
     hold_music_url: str = "http://com.twilio.music.classical.s3.amazonaws.com/ith_chopin-15-2.mp3"
 

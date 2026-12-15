@@ -118,6 +118,14 @@ Human transfer (`services/voice/telephony.py`): with `HUMAN_TRANSFER_NUMBER` set
 Twilio conference with hold music while the front desk rings; `/twilio/clinic/transfer-status` marks the
 follow-up answered (done) or not answered (busy message via `/busy-audio`, follow-up stays open).
 
+Emergency handling is set by staff in Settings (`clinic_settings` row id=1, `services/agent/emergency_settings.py`,
+`GET/PUT /api/clinic/emergency-settings`): mode `always` (emergency question on every call) or `after_hours` (asked,
+and forwarded, only while the clinic is closed per the saved weekly hours; while open there is no question and an
+emergency just gets the emergency/ambulance numbers + an urgent follow-up). Emergencies are forwarded to the one
+selected number (doctor or emergency), ringing `EMERGENCY_TRANSFER_RING_SECONDS`; normal "talk to a person"
+transfers still use `HUMAN_TRANSFER_NUMBER`. Until settings are saved once, emergencies keep using `HUMAN_TRANSFER_NUMBER`.
+Callers are only ever told the emergency number (saved one, else `EMERGENCY_NUMBER`), never the doctor's.
+
 After hang-up, `call_finalizer.finalize_call` makes one Claude Haiku call for the call record, upserts
 the patient by phone, and adds safety-net rows (appointment / callback / emergency / human / unanswered)
 the agent forgot to token. Stale `in-progress` calls are closed on startup (`call_cleanup.py`).
