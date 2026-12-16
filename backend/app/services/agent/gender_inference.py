@@ -5,7 +5,8 @@ indian_name_matcher.py. A name in MALE_NAMES is male, one in FEMALE_NAMES is fem
 (Kiran, Sai, Harpreet ...) or one not in the lists gets no gender at all: it is left blank for staff, never
 asked, and never guessed from the relation, from "he"/"she" or from the voice. Surnames never decide.
 For a full name, the last first-name word decides: "Sai Lakshmi" -> female, "Lakshmi Narayana" -> male,
-"Harpreet Kaur" -> female, "Ravi Kumar Reddy" -> male. To fix a name's gender, add it to the right list.
+"Harpreet Kaur" -> female, "Ravi Kumar Reddy" -> male, except that a father's/husband's name at the end
+(FATHER_NAME_WORDS) never decides: "Bhavani Prasad" -> female. To fix a name's gender, add it to the right list.
 """
 import re
 from dataclasses import dataclass
@@ -32,13 +33,22 @@ SOURCE_VOICE = "caller's voice"
 # 1. NAME
 # ==============================================================================
 
+# Male names often written after a woman's first name as a surname (her father's or husband's name, mostly in
+# Telugu names): "Bhavani Prasad", "Niharika Raju". As the LAST word after a gendered first name they do not
+# decide the gender. "Murali Mohan" and "Naveen Kumar" stay male (the first name is male anyway).
+FATHER_NAME_WORDS = {"babu", "kumar", "mohan", "murthy", "prasad", "raju", "ram", "swamy"}
+
+
 def name_gender(full_name: Optional[str]) -> Optional[str]:
     """male | female | unisex for a patient's name, or None when no word of it is a known first name."""
     if not full_name:
         return None
     found = None
-    for word in re.findall(r"[a-z]+", full_name.lower()):
+    words = re.findall(r"[a-z]+", full_name.lower())
+    for i, word in enumerate(words):
         kind = name_matcher.kind_of(word)
+        if i > 0 and i == len(words) - 1 and word in FATHER_NAME_WORDS and found in (MALE, FEMALE):
+            break  # "Bhavani Prasad": the last word is the father's/husband's name, not the patient's
         if kind is None and len(word) >= 4:
             # A slightly different spelling ("Lakshmy") counts if it is very close to one known name
             matches = name_matcher.match_name(word, top_k=1)
