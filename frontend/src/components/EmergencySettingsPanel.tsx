@@ -13,11 +13,11 @@ import { toast, errorText } from './toast'
 type Form = EmergencySettingsInput
 
 const MODES: { key: Form['emergency_mode']; name: string; note: string }[] = [
-  { key: 'always', name: 'Always', note: 'The agent asks about an emergency on every call, day and night.' },
+  { key: 'always', name: '24/7 Clinic', note: 'Emergency help is on 24 hours a day, 7 days a week. The agent asks every caller if it is an emergency and forwards emergency calls at any time.' },
   {
     key: 'after_hours',
-    name: 'Only after hours',
-    note: 'The emergency question is asked and emergencies are forwarded only while the clinic is closed. During opening hours the agent just gives the emergency numbers if a caller describes one.',
+    name: 'Off-Duty Hours',
+    note: 'Emergency help is on only when the clinic is closed. During opening hours the agent does not ask; if a caller has an emergency, it gives the emergency number and adds an urgent follow-up for staff.',
   },
 ]
 
@@ -143,7 +143,7 @@ export function EmergencySettingsPanel() {
         </div>
 
         <div>
-          <span className="lbl mb-1.5 block">Clinic opening hours {afterHours ? '' : '(used only in “Only after hours” mode)'}</span>
+          <span className="lbl mb-1.5 block">Clinic opening hours {afterHours ? '' : '(used only in “Off-Duty Hours” mode)'}</span>
           <div className="space-y-1.5">
             {form.hours.map((h) => (
               <div key={h.day} className="flex flex-wrap items-center gap-2.5">
