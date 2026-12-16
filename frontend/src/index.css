@@ -3033,10 +3033,10 @@ a.hist-chip:hover {
   }
 }
 
-/* Follow-ups: buttons side by side */
+/* Follow-ups: buttons side by side, moving to a second line when the column is too narrow */
 .row-acts {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   justify-content: flex-start;
   gap: 6px;
 }
