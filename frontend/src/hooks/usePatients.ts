@@ -4,7 +4,7 @@ import type { FollowUp } from './useFollowUps'
 
 export interface Patient {
   id: number
-  /** Unique patient ID (PT-1003), made by the backend when the patient is saved */
+  /** Unique MRN (MRN-1003), made by the backend when the patient is saved */
   patient_code: string | null
   name: string
   phone_number: string

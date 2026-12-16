@@ -14,7 +14,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.models.appointment import ACTIVE_STATUSES, STATUS_CANCEL_REQUESTED, STATUS_CONFIRMED, Appointment
 from app.models.call_log import CallLog
-from app.models.callback_schedule import FOLLOWUP_PENDING, FollowUp
+from app.models.callback_schedule import (
+    FOLLOWUP_PENDING,
+    KIND_EMERGENCY,
+    TRANSFER_ANSWERED,
+    TRANSFER_NOT_ANSWERED,
+    FollowUp,
+)
 from app.models.knowledge import ClinicKnowledge
 from app.models.patient import Patient
 from app.prompts.inbound_prompts import (
@@ -36,6 +42,7 @@ from app.prompts.inbound_prompts import (
     OPENING_EN,
     PREVIOUS_CALLS_BLOCK,
     RECEPTIONIST_PROMPT,
+    RECENT_EMERGENCY_BLOCK,
     SAVED_LANGUAGE_NOTE,
     UPCOMING_APPOINTMENTS_BLOCK,
     UPCOMING_APPOINTMENTS_NO_NUMBER,
@@ -183,6 +190,42 @@ def _greeting_parts(
 # How much of a number's history the agent is shown (keeps the prompt small)
 HISTORY_CALLS = 3
 HISTORY_DAYS = 60
+# An emergency from this number this recent is brought up first on the next call ("How is your father now?")
+EMERGENCY_RECALL_DAYS = 7
+
+
+def _emergency_outcome(task: FollowUp) -> str:
+    if task.transfer_status == TRANSFER_ANSWERED:
+        return "the caller was put through to the clinic team on that call"
+    if task.transfer_status == TRANSFER_NOT_ANSWERED:
+        return "nobody picked up when the call was forwarded; the caller was told to call the emergency number"
+    if task.status == FOLLOWUP_PENDING:
+        return "the clinic team has not called back yet"
+    return "the clinic team has followed it up"
+
+
+async def _recent_emergencies(db: AsyncSession, call: CallLog, digits: str) -> List[str]:
+    """Emergencies reported from this number in the last EMERGENCY_RECALL_DAYS, open or closed, newest first. Shown
+    even when that call also booked an appointment (whose summary is hidden below), so the next call never misses it."""
+    since = (call.created_at or datetime.utcnow()) - timedelta(days=EMERGENCY_RECALL_DAYS)
+    tasks = (await db.execute(
+        select(FollowUp)
+        .where(
+            FollowUp.phone_number.like(f"%{digits}"),
+            FollowUp.kind == KIND_EMERGENCY,
+            FollowUp.created_at >= since,
+            FollowUp.call_log_id != call.id,
+        )
+        .order_by(FollowUp.id.desc())
+        .limit(2)
+    )).scalars().all()
+    offset = timedelta(minutes=settings.clinic_utc_offset_minutes)
+    lines = []
+    for t in tasks:
+        when = (t.created_at + offset).strftime("%a %d %b, %I:%M %p")
+        what = (t.reason or "an emergency").removeprefix("Emergency: ")
+        lines.append(f"- {when} ({t.patient_name or 'name not given'}): {what}. Outcome: {_emergency_outcome(t)}.")
+    return lines
 
 
 async def _history_block(db: AsyncSession, call: CallLog) -> str:
@@ -231,9 +274,15 @@ async def _history_block(db: AsyncSession, call: CallLog) -> str:
         ) if x]
         lines.append(f"- {when} ({who}): {c.summary}" + (f" [{'; '.join(extras)}]" if extras else ""))
 
+    emergencies = await _recent_emergencies(db, call, digits)
     tasks = (await db.execute(
         select(FollowUp)
-        .where(FollowUp.phone_number.like(f"%{digits}"), FollowUp.status == FOLLOWUP_PENDING, FollowUp.appointment_id.is_(None))
+        .where(
+            FollowUp.phone_number.like(f"%{digits}"),
+            FollowUp.status == FOLLOWUP_PENDING,
+            FollowUp.appointment_id.is_(None),
+            FollowUp.kind != KIND_EMERGENCY,  # listed under RECENT EMERGENCY instead
+        )
         .order_by(FollowUp.id.desc())
         .limit(3)
     )).scalars().all()
@@ -241,9 +290,10 @@ async def _history_block(db: AsyncSession, call: CallLog) -> str:
     for t in tasks:
         open_items.append(f"- Waiting for a clinic callback: {t.reason or t.kind.replace('_', ' ')}")
 
-    if not lines and not open_items:
+    if not lines and not open_items and not emergencies:
         return NO_PREVIOUS_CALLS_BLOCK
     return PREVIOUS_CALLS_BLOCK.format(
+        emergencies=RECENT_EMERGENCY_BLOCK.format(emergencies="\n".join(emergencies)) if emergencies else "",
         calls="\n".join(lines) or "- (no summaries)",
         open_items="\n".join(open_items) or "- Nothing open",
     )

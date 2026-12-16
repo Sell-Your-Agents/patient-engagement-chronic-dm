@@ -33,6 +33,7 @@ from app.models.callback_schedule import (
 from app.models.patient import Patient
 from app.routers.twilio_webhook import apply_call_status
 from app.services.agent.context_shared import lookup_caller, set_inbound_recording
+from app.services.phone import clean_caller_number
 from app.services.public_url import public_request_url, public_ws_url
 from app.services.voice.telephony import busy_message_wav, hold_twiml, play_busy_message
 
@@ -98,11 +99,11 @@ async def _identify_caller(db: AsyncSession, form_data) -> Tuple[Optional[Patien
     (CallerNumber, optional) and whether to record (Record).
     """
     if not _is_browser(form_data):
-        caller = str(form_data.get("From", "")).strip()
+        caller = clean_caller_number(str(form_data.get("From", "")))
         return await lookup_caller(db, caller), caller, settings.call_recording_enabled
 
     recorded = form_data.get("Record") == "true"
-    caller = str(form_data.get("CallerNumber", "")).strip()
+    caller = clean_caller_number(str(form_data.get("CallerNumber", "")))
     return (await lookup_caller(db, caller) if caller else None), caller, recorded
 
 

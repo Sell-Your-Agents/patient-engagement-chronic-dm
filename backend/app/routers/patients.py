@@ -14,7 +14,7 @@ from app.database import get_db
 from app.models.appointment import Appointment
 from app.models.call_log import CallLog
 from app.models.callback_schedule import FollowUp
-from app.models.patient import Patient, make_patient_code, normalize_patient_code
+from app.models.patient import Patient, make_patient_code, patient_code_prefix
 from app.models.user import User
 from app.routers.clinic import normalize_phone
 from app.services.agent.context_shared import name_key, patients_on_number
@@ -47,7 +47,7 @@ class PatientUpdate(BaseModel):
 
 class PatientResponse(BaseModel):
     id: int
-    # Unique patient ID (PT-1003), made automatically when the patient is saved
+    # Unique MRN (MRN-1003), made automatically when the patient is saved
     patient_code: Optional[str] = None
     name: str
     phone_number: str
@@ -94,10 +94,10 @@ async def list_patients(
         .outerjoin(open_appts, open_appts.c.patient_id == Patient.id)
         .order_by(func.coalesce(calls.c.last, Patient.created_at).desc())
     )
-    code = normalize_patient_code(q)
+    code = patient_code_prefix(q)
     if code:
-        # A patient ID (PT-1003) means exactly that patient
-        query = query.where(Patient.patient_code == code)
+        # An MRN, whole or being typed (mrn, MRN-10, mrn1003, old PT-1003): patients whose MRN starts so
+        query = query.where(Patient.patient_code.like(f"{code}%"))
     elif q and q.strip():
         term = q.strip()
         digits = "".join(ch for ch in term if ch.isdigit())

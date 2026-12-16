@@ -30,6 +30,7 @@ from app.models.call_log import CHANNEL_BROWSER, CallLog
 from app.models.user import User
 from app.services.agent.call_agent import run_call_stream
 from app.services.agent.context_shared import lookup_caller, set_inbound_recording
+from app.services.phone import clean_caller_number
 from app.services.voice.telephony import SIM_SID_PREFIX
 
 logger = logging.getLogger(__name__)
@@ -72,7 +73,7 @@ async def sim_call_stream(websocket: WebSocket, db: AsyncSession = Depends(get_d
         await _refuse(websocket, "Your login has expired. Log in again and retry.")
         return
 
-    caller = str(first.get("caller_number") or "").strip()
+    caller = clean_caller_number(str(first.get("caller_number") or ""))
     patient = await lookup_caller(db, caller) if caller else None
 
     call_sid = f"{SIM_SID_PREFIX}{uuid.uuid4().hex[:24]}"

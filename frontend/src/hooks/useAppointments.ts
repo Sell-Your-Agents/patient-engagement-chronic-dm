@@ -46,7 +46,7 @@ export interface Appointment {
   call_language?: string | null
   /** Name on the patient record (patient_name is the name as heard on the call) */
   patient_saved_name?: string | null
-  /** Unique patient ID (PT-1003); null for callers not saved as a patient */
+  /** Unique MRN (MRN-1003); null for callers not saved as a patient */
   patient_code?: string | null
   /** Later calls that moved or cancelled this appointment (call_log_id is the booking call), oldest first */
   related_calls?: { call_log_id: number; call_ref: string; kind: string; at: string }[]

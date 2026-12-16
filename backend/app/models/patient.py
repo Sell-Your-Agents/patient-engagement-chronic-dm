@@ -8,6 +8,7 @@ one number (unique together), each with their own patient ID. An appointment boo
 the caller's phone gets that person's own patient record (services/agent/context_shared.py
 patient_for_appointment); callbacks and other follow-ups stay with the caller's record.
 """
+import re
 from datetime import datetime
 from typing import Optional
 
@@ -19,26 +20,34 @@ from app.database import Base
 
 LANGUAGES = ("en", "hi", "te")
 
-# Every patient gets a unique patient ID, PT-<1000 + id> (PT-1001, PT-1002 ...), so staff can tell apart
-# patients with the same name. It is stored in patients.patient_code, set automatically when the row is
-# inserted (by staff or after a call) and never changed. Rows from before the column are filled in by init_db.
-PATIENT_CODE_PREFIX = "PT-"
+# Every patient gets a unique MRN (medical record number), MRN-<1000 + id> (MRN-1001, MRN-1002 ...), so staff
+# can tell apart patients with the same name. It is stored in patients.patient_code, set automatically when the
+# row is inserted (by staff or after a call) and never changed. Rows from before the column are filled in, and
+# the old "PT-" codes renamed to "MRN-", by init_db.
+PATIENT_CODE_PREFIX = "MRN-"
+OLD_PATIENT_CODE_PREFIX = "PT-"
 PATIENT_CODE_OFFSET = 1000
+
+# Search terms for an MRN, typed in full or still being typed, any case, dash or space optional:
+# "mrn", "MRN-", "mrn10", "Mrn 1003", and the old "pt1003" / "PT-1003" (PT only with digits)
+_PATIENT_CODE_RE = re.compile(r"^(?:MRN[-\s]*(\d*)|PT[-\s]*(\d+))$", re.IGNORECASE)
 
 
 def make_patient_code(patient_id: int) -> str:
     return f"{PATIENT_CODE_PREFIX}{PATIENT_CODE_OFFSET + patient_id}"
 
 
-def normalize_patient_code(term: Optional[str]) -> Optional[str]:
-    """A search term like "PT-1003", "pt1003" or "PT 1003" as the stored code "PT-1003"; None if it is not one."""
-    t = (term or "").strip().upper().replace(" ", "")
-    if not t.startswith("PT"):
+def patient_code_prefix(term: Optional[str]) -> Optional[str]:
+    """The start of the stored MRN that a search term asks for, or None if the term is not an MRN.
+
+    "mrn" -> "MRN-" (every patient), "mrn10" -> "MRN-10", "Mrn 1003" / old "PT-1003" -> "MRN-1003".
+    Match it with patient_code LIKE prefix + "%", so results show while the MRN is being typed.
+    """
+    match = _PATIENT_CODE_RE.match((term or "").strip())
+    if not match:
         return None
-    digits = t[2:].lstrip("-")
-    if not digits.isdigit():
-        return None
-    return f"{PATIENT_CODE_PREFIX}{int(digits)}"
+    digits = match.group(1) if match.group(1) is not None else match.group(2)
+    return f"{PATIENT_CODE_PREFIX}{digits}"
 
 
 class Patient(Base):
@@ -48,7 +57,7 @@ class Patient(Base):
     __table_args__ = (Index("uq_patients_phone_name", "phone_number", "name", unique=True),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    # Unique patient ID shown to staff (PT-1003). Nullable only so the column can be added to old tables.
+    # Unique MRN shown to staff (MRN-1003). Nullable only so the column can be added to old tables.
     patient_code: Mapped[Optional[str]] = mapped_column(String(20), unique=True, index=True, nullable=True)
     name: Mapped[str] = mapped_column(String(120))
     # Not unique: family members can share a number (see the module docstring)

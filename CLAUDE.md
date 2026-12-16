@@ -58,7 +58,7 @@ in `.env`. Frontend production paths come from `frontend/.env.production` (`VITE
 Key tables: `call_logs` + `call_turns` (call record columns filled after hang-up), `appointments`
 (`pending | confirmed | cancel_requested | cancelled | completed`; `pending/confirmed/cancel_requested` are
 "active"), `follow_ups` (`models/callback_schedule.py`, the single staff to-do list), `patients` (unique
-by phone + name: family members can share a number; each has an auto `patient_code` `PT-<1000+id>`; after a
+by phone + name: family members can share a number; each has an auto `patient_code` (MRN) `MRN-<1000+id>`; after a
 call every appointment is linked to its own patient via `patient_for_appointment`, callbacks stay with the
 caller; `lookup_caller` picks the number's most-called patient), `doctors`, `clinic_knowledge`,
 `notification_reads/clears`.

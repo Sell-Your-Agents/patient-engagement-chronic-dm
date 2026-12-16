@@ -5,16 +5,16 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import get_current_user
 from app.database import get_db
 from app.models.appointment import Appointment
-from app.models.call_log import CallLog, CallTurn, call_ref
+from app.models.call_log import CallLog, CallTurn, call_id_from_ref, call_ref
 from app.models.callback_schedule import FollowUp
-from app.models.patient import Patient, normalize_patient_code
+from app.models.patient import Patient, patient_code_prefix
 from app.models.user import User
 from app.routers.followups import saved_patients
 from app.services.voice.call_recorder import recording_path
@@ -26,14 +26,15 @@ router = APIRouter(prefix="/api/calls", tags=["calls"])
 
 class CallResponse(BaseModel):
     id: int
-    call_ref: str
+    # Always sent as SS-<1000+id>; a row saved without one (e.g. by an older backend) gets it built from the id
+    call_ref: Optional[str] = None
     channel: str
     phone_number: Optional[str]
     patient_id: Optional[int]
     patient_name: Optional[str]
     # The saved patient's name (same on every call from that patient); null for unknown callers
     patient_saved_name: Optional[str] = None
-    # The patient's unique patient ID (PT-1003); null for unknown callers
+    # The patient's unique MRN (MRN-1003); null for unknown callers
     patient_code: Optional[str] = None
     status: str
     language: Optional[str]
@@ -55,6 +56,12 @@ class CallResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+    @model_validator(mode="after")
+    def _fill_call_ref(self):
+        if not self.call_ref:
+            self.call_ref = call_ref(self.id)
+        return self
 
 
 class CallTurnResponse(BaseModel):
@@ -127,18 +134,20 @@ async def search_calls(
         filters.append(when >= start)
     if end:
         filters.append(when < end)
-    code = normalize_patient_code(q)
+    code = patient_code_prefix(q)
     if code:
-        # A patient ID (PT-1003): every call of exactly that patient
-        filters.append(CallLog.patient_id.in_(select(Patient.id).where(Patient.patient_code == code)))
+        # An MRN, whole or being typed (mrn, MRN-10, mrn1003): calls of the patients whose MRN starts so
+        filters.append(CallLog.patient_id.in_(select(Patient.id).where(Patient.patient_code.like(f"{code}%"))))
     elif q and q.strip():
         term = q.strip()
+        # ilike: upper and lower case match alike (PostgreSQL ILIKE, SQLite lower() LIKE lower())
         conditions = [CallLog.patient_name.ilike(f"%{term}%")]
         digits = "".join(ch for ch in term if ch.isdigit())
         if digits:
             conditions.append(CallLog.phone_number.like(f"%{digits}%"))
-        if term.upper().startswith("SS-") and digits:
-            conditions.append(CallLog.id == int(digits) - 1000)
+        call_id = call_id_from_ref(term)
+        if call_id is not None:
+            conditions.append(CallLog.id == call_id)
         filters.append(or_(*conditions))
     if intent:
         filters.append(CallLog.intent == intent)

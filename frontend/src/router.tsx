@@ -56,8 +56,15 @@ const patientDetailRoute = new Route({
   getParentRoute: () => rootRoute,
   path: '/patients/$id',
   component: PatientDetailPage,
-  // from: the page the patient was opened from (its back button returns there)
-  validateSearch: (s: Record<string, unknown>): { from?: From } => (parseFrom(s.from) ? { from: parseFrom(s.from) } : {}),
+  // from: the page the patient was opened from (its back button returns there);
+  // show: "open-appointments" opens the timeline on the patient's open appointments only
+  validateSearch: (s: Record<string, unknown>): { from?: From; show?: 'open-appointments' } => {
+    const out: { from?: From; show?: 'open-appointments' } = {}
+    const from = parseFrom(s.from)
+    if (from) out.from = from
+    if (s.show === 'open-appointments') out.show = 'open-appointments'
+    return out
+  },
 })
 
 // Clinic knowledge base (services, FAQs, policies the agent may share)

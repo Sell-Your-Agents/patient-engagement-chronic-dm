@@ -290,7 +290,7 @@ export function FollowUpsPage() {
           <EmptyState icon="checkCircle" text={patientId ? 'No follow-ups for this patient here.' : tab === 'pending' ? 'Nobody is waiting for a call back.' : 'Nothing here yet.'} />
         ) : (
           <div className="scroll">
-            <table className="t table-fixed w-full min-w-[1100px]">
+            <table className="t table-fixed w-full">
               <colgroup>
                 <col style={{ width: '9%' }} />
                 <col style={{ width: '20%' }} />

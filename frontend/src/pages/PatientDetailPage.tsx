@@ -13,9 +13,14 @@ import { Icon, type IconName } from '../components/Icon'
 
 type Filter = 'all' | 'calls' | 'appointments' | 'followups'
 
+/** Counted as "open" on the patient list (same rule as the backend's open_appointments) */
+const OPEN_APPOINTMENT_STATUSES = ['pending', 'confirmed']
+
 type Entry = {
   key: string
   kind: Exclude<Filter, 'all'>
+  /** An open (pending or confirmed) appointment */
+  open?: boolean
   /** UTC ms, for sorting newest first */
   at: number
   when: string
@@ -29,10 +34,16 @@ type Entry = {
 export function PatientDetailPage() {
   const { id } = useParams({ from: '/patients/$id' })
   // Opened from another page (Follow-ups, a call): back goes there; otherwise to the patient list
-  const { from } = useSearch({ from: '/patients/$id' })
+  const { from, show } = useSearch({ from: '/patients/$id' })
   const patientId = Number(id)
   const [editing, setEditing] = useState(false)
-  const [filter, setFilter] = useState<Filter>('all')
+  // Opened from the Appts number on the patient list: start on the open appointments only
+  const [filter, setFilter] = useState<Filter>(show === 'open-appointments' ? 'appointments' : 'all')
+  const [openOnly, setOpenOnly] = useState(show === 'open-appointments')
+  const chooseFilter = (f: Filter) => {
+    setFilter(f)
+    setOpenOnly(false)
+  }
   const { data: p, isLoading, error, refetch } = usePatient(patientId)
   const { data: calls } = useCallPage({ page: 1, page_size: 100, patient_id: patientId })
   const { data: appointments } = useAppointments({ patient_id: patientId })
@@ -70,6 +81,7 @@ export function PatientDetailPage() {
     entries.push({
       key: `a${a.id}`,
       kind: 'appointments',
+      open: OPEN_APPOINTMENT_STATUSES.includes(a.status),
       at: utcDate(a.created_at).getTime(),
       when: friendlyTime(a.created_at, true),
       icon: 'calendar',
@@ -96,7 +108,8 @@ export function PatientDetailPage() {
     })
   }
   entries.sort((x, y) => y.at - x.at)
-  const shown = filter === 'all' ? entries : entries.filter((e) => e.kind === filter)
+  const shown = (filter === 'all' ? entries : entries.filter((e) => e.kind === filter)).filter((e) => !openOnly || e.open)
+  const openCount = entries.filter((e) => e.open).length
   const lastCall = calls?.items?.[0]
 
   return (
@@ -154,15 +167,23 @@ export function PatientDetailPage() {
                   ['followups', 'Follow-ups'],
                 ] as const
               ).map(([k, l]) => (
-                <button key={k} className={`tab ${filter === k ? 'on' : ''}`} onClick={() => setFilter(k)}>
+                <button key={k} className={`tab ${filter === k ? 'on' : ''}`} onClick={() => chooseFilter(k)}>
                   {l} ({k === 'all' ? entries.length : entries.filter((e) => e.kind === k).length})
                 </button>
               ))}
             </div>
           }
         >
+          {openOnly && (
+            <div className="flex flex-wrap items-center gap-2 border-t border-line-soft px-4 py-2 text-[13px]">
+              <span className="pill violet">Open appointments only · {openCount}</span>
+              <button className="font-bold text-brand hover:underline" onClick={() => setOpenOnly(false)}>
+                Show all appointments
+              </button>
+            </div>
+          )}
           {shown.length === 0 ? (
-            <EmptyState icon="clock" text="Nothing here yet." />
+            <EmptyState icon="clock" text={openOnly ? 'No open appointments.' : 'Nothing here yet.'} />
           ) : (
             <div className="min-h-0 flex-1 overflow-y-auto">
               {shown.map((e) => (
