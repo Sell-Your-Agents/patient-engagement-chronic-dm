@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Icon } from './Icon'
 import { Spinner } from './ui'
 import { API_BASE } from '../lib/paths'
@@ -24,9 +24,13 @@ interface Booking {
   when: string
 }
 
+/** Dark green for the patient booking chat, so it stands apart from the blue staff Sign in button.
+ *  Overriding --accent here recolours everything inside that uses it (launcher, header, send button). */
+const BOOKING_THEME = { '--accent': '#15803d', '--accent-2': '#166534' } as CSSProperties
+
 const GREETING: Msg = {
   role: 'assistant',
-  text: 'Hi! I can help you request an appointment, or answer questions about the clinic. Which doctor would you like to see, or what is the visit for?',
+  text: 'Hi! I can help you send an appointment request to the clinic. Which doctor would you like to see, or what is the visit for?',
 }
 const DAYS_AHEAD = 14
 const SHORT_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
@@ -76,7 +80,7 @@ export function BookingChatWidget() {
       })
       if (res.status === 429) {
         const body = await res.json().catch(() => null)
-        throw new Error(body?.detail || 'Too many messages. Please wait a few minutes, or call the clinic.')
+        throw new Error(body?.detail || 'Too many messages. Please wait a few minutes and try again.')
       }
       if (!res.ok) throw new Error('Sorry, something went wrong. Please try again.')
       const data: { reply: string; booking?: Booking | null } = await res.json()
@@ -118,6 +122,7 @@ export function BookingChatWidget() {
           type="button"
           onClick={() => setOpen(true)}
           className="btn p fixed bottom-5 right-5 z-40 !h-12 !rounded-full !px-5 shadow-lift"
+          style={BOOKING_THEME}
           aria-label="Book an appointment"
         >
           <Icon name="messages" className="h-[18px] w-[18px]" /> Book an appointment
@@ -129,6 +134,7 @@ export function BookingChatWidget() {
           role="dialog"
           aria-label="Book an appointment"
           className="fixed bottom-4 right-4 z-50 flex h-[min(600px,calc(100vh-2rem))] w-[min(380px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-line bg-card shadow-lift"
+          style={BOOKING_THEME}
         >
           <header className="flex items-center justify-between gap-2 px-4 py-3 text-white" style={{ background: 'var(--accent)' }}>
             <div className="min-w-0">

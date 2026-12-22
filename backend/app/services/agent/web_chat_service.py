@@ -1,6 +1,6 @@
-"""Public text chat on the login page: a visitor asks the clinic's receptionist (Claude) to book a new appointment.
+"""Public text chat on the login page: a visitor asks the clinic's receptionist (Claude) to request a new appointment (staff confirm it later).
 
-Scope is new bookings and general clinic questions only. The browser sends the whole message list on every turn
+Scope is new appointment requests only. The browser sends the whole message list on every turn
 (stateless); only plain user/assistant text is accepted, so tool calls can only ever come from the model here.
 The booking is recorded exactly like a phone one (pending + a "confirm appointment" follow-up), with
 source=web_chat. No caller history is used: we do not know who is typing.
@@ -26,10 +26,8 @@ from app.models.appointment import (
     log_event,
 )
 from app.models.doctor import Doctor
-from app.models.knowledge import ClinicKnowledge
 from app.services.agent.claude_service import LIVE_MODEL, client
 from app.services.agent.context_shared import last_ten_digits, now_text, patient_for_appointment
-from app.services.agent.emergency_settings import spoken_number
 from app.services.phone import indian_mobile
 from app.services.scheduling.appointment_service import record_appointment_request
 from app.services.scheduling.clinic_scheduling import (
@@ -86,18 +84,18 @@ def count_hit(key: str, limit: tuple) -> None:
 SYSTEM_PROMPT = """You are {agent_name}, the online receptionist of {org_name}, chatting with a visitor on the clinic's website. You are an AI assistant.
 
 YOUR JOB
-- Help the visitor REQUEST A NEW APPOINTMENT, and answer general questions about the clinic (doctors, timings, fees, services, address) using only the information below.
-- You cannot reschedule, cancel, or look up existing appointments or anyone's records. If asked, say the clinic team can help on {clinic_phone}.
-- Do not give medical advice or diagnoses. For anything urgent or an emergency, tell them to call the emergency number {emergency_number} (ambulance {ambulance_number}) right away.
-- Stay on topic. Politely decline anything unrelated to the clinic.
+- Your ONLY job is to help the visitor send a request for a NEW appointment. You can tell them which doctors there are, which days and hours each one works, what each one sees patients for and the consultation fee, because they need this to choose a visit.
+- You do NOT book appointments. You only pass a request to the clinic team, who check it and then call the visitor to confirm the real appointment. Never use the words "book", "booked" or "booking" about what you do: say "request", "send your request", "request received".
+- Anything else (rescheduling, cancelling, existing appointments, records, reports, phone numbers, address, other clinic questions, or any other topic): politely say you can only help with new appointment requests here. Do not give any phone number.
+- Do not give medical advice or diagnoses. If the visitor describes something urgent or an emergency, tell them not to wait for an appointment and to get emergency medical help or go to the nearest hospital right away.
 
-HOW TO BOOK
+HOW TO SEND AN APPOINTMENT REQUEST
 1. Collect: the patient's full name, a 10-digit mobile number, which doctor (or the problem, so you can suggest one), the day and a rough time, and the reason for the visit. Age or relation to the visitor is optional.
 2. Ask one or two things at a time, keep replies short and friendly, plain text only (no markdown tables or headings).
-3. Before booking, call check_time to confirm the doctor works then. If it fails, explain and suggest another day or time.
-4. Read the details back (name, phone, doctor, day and time, reason) and ask "Shall I book this?". Call book_appointment only after the visitor clearly says yes.
-5. After a successful booking say that the request is received and the clinic will call to confirm. NEVER say the appointment is confirmed or booked for certain: it is pending until the clinic team confirms it.
-6. If book_appointment reports a problem, tell the visitor honestly and fix it. Only one booking can be made per chat.
+3. Before sending the request, call check_time to confirm the doctor works then. If it fails, explain and suggest another day or time.
+4. Read the details back (name, phone, doctor, day and time, reason) and ask "Shall I send this appointment request to the clinic?". Call request_appointment only after the visitor clearly says yes.
+5. After request_appointment succeeds, say the request has been sent and the clinic team will check it and call them on that number to confirm the appointment. NEVER say the appointment is booked or confirmed: it is only a request until the clinic team confirms it.
+6. If request_appointment reports a problem, tell the visitor honestly and fix it. Only one request can be sent per chat.
 
 Reply in the language the visitor writes in (English, Hindi or Telugu). Convert "tomorrow", "next Friday" etc. into real dates with the calendar below. Never show doctor_id numbers to the visitor.
 
@@ -108,18 +106,12 @@ DOCTORS
 
 CALENDAR (next 14 days)
 {calendar}
-
-CLINIC INFORMATION
-{facts}
-
-KNOWLEDGE BASE
-{knowledge}
 """
 
 TOOLS = [
     {
         "name": "check_time",
-        "description": "Check whether the doctor works at the visit day and time. Call before offering or booking a time.",
+        "description": "Check whether the doctor works at the visit day and time. Call before offering a time or sending a request.",
         "input_schema": {
             "type": "object",
             "properties": {
@@ -130,10 +122,10 @@ TOOLS = [
         },
     },
     {
-        "name": "book_appointment",
+        "name": "request_appointment",
         "description": (
-            "Record the appointment request. Only after check_time passed AND the visitor clearly said yes to "
-            "your read-back. Only one booking per chat."
+            "Send the appointment request to the clinic team (it stays pending until they confirm it). Only after "
+            "check_time passed AND the visitor clearly said yes to your read-back. Only one request per chat."
         ),
         "input_schema": {
             "type": "object",
@@ -160,37 +152,16 @@ async def _doctor_lines(db: AsyncSession) -> str:
         if d.consultation_fee:
             line += f"\n  Consultation fee: {d.consultation_fee}"
         lines.append(line)
-    return "\n".join(lines) or "* No doctors are set up yet. Ask them to call the clinic."
-
-
-async def _knowledge_lines(db: AsyncSession) -> str:
-    rows = await db.execute(
-        select(ClinicKnowledge)
-        .where(ClinicKnowledge.is_active == True)  # noqa: E712
-        .order_by(ClinicKnowledge.category, ClinicKnowledge.sort_order, ClinicKnowledge.id)
-    )
-    return "\n".join(f"- {k.title}: {k.content}" for k in rows.scalars().all()) or "- Nothing is listed yet."
+    return "\n".join(lines) or "* No doctors are set up yet. Say requests cannot be taken online right now."
 
 
 async def build_system_prompt(db: AsyncSession) -> str:
-    facts = [
-        ("Name", settings.clinic_name),
-        ("Address", settings.clinic_address),
-        ("Phone", settings.clinic_phone),
-        ("Opening hours", settings.clinic_hours),
-        ("Consultation fees", settings.clinic_fees),
-    ]
     return SYSTEM_PROMPT.format(
         agent_name=settings.clinic_agent_name,
         org_name=settings.clinic_name,
-        clinic_phone=settings.clinic_phone or "the clinic number",
-        emergency_number=spoken_number(),
-        ambulance_number=settings.ambulance_number,
         now=now_text(),
         doctors=await _doctor_lines(db),
         calendar=calendar_text(),
-        facts="\n".join(f"- {k}: {v.strip()}" for k, v in facts if v and v.strip()) or "- Not listed.",
-        knowledge=await _knowledge_lines(db),
     )
 
 
@@ -240,7 +211,7 @@ def _transcript(turns: List[dict], reply: str) -> str:
 
 async def _book(db: AsyncSession, args: dict, ip: str, state: dict) -> str:
     if state.get("booking"):
-        return "Already booked in this chat. Do not book again."
+        return "A request was already sent in this chat. Do not send another."
     name = " ".join(str(args.get("name") or "").split())[:120]
     if len(name) < 2:
         return "Problem: need the patient's full name."
@@ -259,7 +230,7 @@ async def _book(db: AsyncSession, args: dict, ip: str, state: dict) -> str:
 
     phone_key, ip_key = f"book-phone:{last_ten_digits(phone)}", f"book-ip:{ip}"
     if rate_limited(phone_key, BOOKING_LIMIT) or rate_limited(ip_key, BOOKING_LIMIT):
-        return "Problem: too many booking requests today. Ask the visitor to phone the clinic instead."
+        return "Problem: too many appointment requests today. Ask the visitor to try again tomorrow."
 
     duplicate = (await db.execute(
         select(Appointment.id).where(
@@ -269,7 +240,7 @@ async def _book(db: AsyncSession, args: dict, ip: str, state: dict) -> str:
     )).first()
     if duplicate:
         state["booking"] = {"doctor": doctor.name, "when": visit_text(when), "name": name}
-        return "Already booked: this exact request was already received. Tell the visitor the clinic will call to confirm."
+        return "Already received: this exact request was sent before. Tell the visitor the clinic will call to confirm."
 
     reason = " ".join(str(args.get("reason") or "").split())[:300] or None
     patient = await patient_for_appointment(db, phone, name)
@@ -286,13 +257,13 @@ async def _book(db: AsyncSession, args: dict, ip: str, state: dict) -> str:
     count_hit(ip_key, BOOKING_LIMIT)
     return (
         f"Recorded as PENDING for {name} with {doctor.name}, {visit_text(when)}. "
-        "Tell the visitor the request is received and the clinic will call to confirm. Do not say it is confirmed."
+        "Tell the visitor the request has been sent and the clinic team will call to confirm. Do not say it is booked or confirmed."
     )
 
 
 # ---------- Chat turn ----------
 
-FALLBACK_REPLY = "Sorry, I'm having trouble right now. Please try again in a moment, or call the clinic."
+FALLBACK_REPLY = "Sorry, I'm having trouble right now. Please try again in a moment."
 
 
 async def chat_turn(db: AsyncSession, messages: List[dict], ip: str) -> dict:
@@ -321,7 +292,7 @@ async def chat_turn(db: AsyncSession, messages: List[dict], ip: str) -> dict:
                 args = block.input if isinstance(block.input, dict) else {}
                 if block.name == "check_time":
                     out = await _check_time(db, args)
-                elif block.name == "book_appointment":
+                elif block.name == "request_appointment":
                     out = await _book(db, args, ip, state)
                 else:
                     out = "Unknown tool."

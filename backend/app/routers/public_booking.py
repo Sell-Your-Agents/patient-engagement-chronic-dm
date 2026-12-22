@@ -71,7 +71,7 @@ async def public_chat(data: ChatIn, request: Request, db: AsyncSession = Depends
     ip = client_ip(request)
     key = f"chat:{ip}"
     if chat.rate_limited(key, chat.CHAT_LIMIT):
-        raise HTTPException(status_code=429, detail="Too many messages. Please wait a few minutes, or call the clinic.")
+        raise HTTPException(status_code=429, detail="Too many messages. Please wait a few minutes and try again.")
     chat.count_hit(key, chat.CHAT_LIMIT)
     result = await chat.chat_turn(db, [m.model_dump() for m in data.messages], ip)
     return ChatOut(**result)
