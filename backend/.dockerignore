@@ -1,16 +1,9 @@
-# Keep secrets, local data and local environments out of the Docker image.
-# Settings are passed at runtime with --env-file instead.
-.env
-.env.*
-!.env.example
 venv/
-.venv/
 __pycache__/
-*.py[cod]
+*.pyc
+.env
 *.db
-*.sqlite
-*.sqlite3
 logs/
-
-# Call recordings stay on the server, never in the image
 recordings/
+name_test_results/
+tests/
