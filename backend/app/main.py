@@ -155,6 +155,7 @@ from app.routers import (
     browser_call,
     sim_call,
     notifications,
+    public_booking,
 )
 
 app.include_router(auth.router)
@@ -179,6 +180,7 @@ try:
 except ImportError as exc:
     logger.info(f"Twilio routes not loaded ({exc}); Plivo calls are unaffected")
 app.include_router(notifications.router)
+app.include_router(public_booking.router)  # no login: the login-page booking chat
 
 
 @app.get("/", include_in_schema=False)

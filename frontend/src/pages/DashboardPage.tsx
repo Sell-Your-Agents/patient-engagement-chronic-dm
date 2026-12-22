@@ -165,7 +165,7 @@ export function DashboardPage() {
         <Schedule from={data.date_from} to={data.date_to} />
         <Panel
           title={data.days === 1 ? `Calls per hour · ${label}` : `Calls per day · ${label}`}
-          subtitle={`${data.calls_period} calls · ${data.appointment_requests_period} appointment requests (${data.request_rate}% of calls)`}
+          subtitle={`${data.calls_period} calls · ${data.appointment_requests_period} appointment requests (${data.request_rate}% of calls) · ${data.online_bookings_period} online bookings`}
         >
           <CallsChart data={data} />
         </Panel>

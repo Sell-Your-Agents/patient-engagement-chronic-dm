@@ -6,6 +6,7 @@ import { BrandLogo } from "../components/Brand";
 import { Spinner, ThemeToggle } from "../components/ui";
 import { toast } from "../components/toast";
 import { BASE_PATH } from "../lib/paths";
+import { BookingChatWidget } from "../components/BookingChatWidget";
 
 const HIGHLIGHTS: { icon: IconName; title: string; text: string }[] = [
   {
@@ -229,6 +230,9 @@ export function LoginPage() {
           </form>
         </div>
       </section>
+
+      {/* Public chat: visitors request an appointment without signing in */}
+      <BookingChatWidget />
     </div>
   );
 }

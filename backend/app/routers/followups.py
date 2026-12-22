@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import get_current_user
 from app.database import get_db
+from app.models.appointment import Appointment
 from app.models.call_log import call_ref
 from app.models.callback_schedule import (
     FOLLOWUP_DONE,
@@ -39,6 +40,8 @@ class FollowUpResponse(BaseModel):
     call_log_id: Optional[int]
     call_ref: Optional[str]
     appointment_id: Optional[int]
+    # How that appointment came in: agent (phone call) | staff | web_chat (login-page chat); null without one
+    appointment_source: Optional[str] = None
     patient_id: Optional[int]
     patient_name: Optional[str]
     phone_number: Optional[str]
@@ -72,7 +75,16 @@ async def saved_patients(db: AsyncSession, patient_ids) -> Dict[int, SavedPatien
     return {pid: SavedPatient(name, code or make_patient_code(pid)) for pid, name, code in rows.all()}
 
 
-def follow_up_out(task: FollowUp, saved: Optional[SavedPatient] = None) -> FollowUpResponse:
+async def appointment_sources(db: AsyncSession, tasks) -> Dict[int, str]:
+    """{appointment id: source} for the appointments these follow-ups are about, in one query."""
+    ids = {t.appointment_id for t in tasks if t.appointment_id}
+    if not ids:
+        return {}
+    rows = await db.execute(select(Appointment.id, Appointment.source).where(Appointment.id.in_(ids)))
+    return {aid: source for aid, source in rows.all()}
+
+
+def follow_up_out(task: FollowUp, saved: Optional[SavedPatient] = None, source: Optional[str] = None) -> FollowUpResponse:
     return FollowUpResponse(
         id=task.id,
         kind=task.kind,
@@ -81,6 +93,7 @@ def follow_up_out(task: FollowUp, saved: Optional[SavedPatient] = None) -> Follo
         call_log_id=task.call_log_id,
         call_ref=call_ref(task.call_log_id) if task.call_log_id else None,
         appointment_id=task.appointment_id,
+        appointment_source=source,
         patient_id=task.patient_id,
         patient_name=task.patient_name,
         phone_number=task.phone_number,
@@ -99,7 +112,8 @@ def follow_up_out(task: FollowUp, saved: Optional[SavedPatient] = None) -> Follo
 
 async def _follow_up_one(db: AsyncSession, task: FollowUp) -> FollowUpResponse:
     """One follow-up with its patient's saved name and patient ID."""
-    return follow_up_out(task, (await saved_patients(db, [task.patient_id])).get(task.patient_id))
+    sources = await appointment_sources(db, [task])
+    return follow_up_out(task, (await saved_patients(db, [task.patient_id])).get(task.patient_id), sources.get(task.appointment_id))
 
 @router.get("/", response_model=List[FollowUpResponse])
 async def list_follow_ups(
@@ -121,7 +135,11 @@ async def list_follow_ups(
     rank = {PRIORITY_URGENT: 0, PRIORITY_HIGH: 1}
     pending = sorted((t for t in tasks if t.status == FOLLOWUP_PENDING), key=lambda t: (rank.get(t.priority, 2), t.created_at))
     saved = await saved_patients(db, [t.patient_id for t in tasks])
-    return [follow_up_out(t, saved.get(t.patient_id)) for t in pending + [t for t in tasks if t.status != FOLLOWUP_PENDING]]
+    sources = await appointment_sources(db, tasks)
+    return [
+        follow_up_out(t, saved.get(t.patient_id), sources.get(t.appointment_id))
+        for t in pending + [t for t in tasks if t.status != FOLLOWUP_PENDING]
+    ]
 
 
 class FollowUpCreate(BaseModel):

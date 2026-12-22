@@ -13,6 +13,8 @@ export interface FollowUp {
   call_log_id: number | null
   call_ref: string | null
   appointment_id: number | null
+  /** agent (phone call) | staff | web_chat (login-page chat); null when there is no appointment */
+  appointment_source?: string | null
   patient_id: number | null
   patient_name: string | null
   phone_number: string | null

@@ -101,6 +101,8 @@ export function AppointmentsPage() {
     doctorId: search.doctor ? String(search.doctor) : '',
     // One patient only (from a patient's page); Clear or a refresh shows everyone again
     patientId: (search.patient || null) as number | null,
+    // How the request came in: '' = all, agent (phone call), staff, web_chat (login-page chat)
+    source: '',
     q: search.q || '',
     page: 1,
     expanded: null as number | null,
@@ -110,7 +112,7 @@ export function AppointmentsPage() {
     // Kept with the list (the URL is cleaned), so it is still there after looking at a call and coming back.
     from: search.from as From | undefined,
   })
-  const { tab, doctorId, patientId, q, page, expanded, calDate, from: cameFrom } = view
+  const { tab, doctorId, patientId, source, q, page, expanded, calDate, from: cameFrom } = view
   // List, Day, Week or Month: remembered in this browser (List until another is picked)
   const { view: mode, setMode, showList, showCalendar } = useAppointmentsView()
   const calendar = mode !== 'list'
@@ -131,6 +133,7 @@ export function AppointmentsPage() {
   const setTab = (v: Tab) => set('tab', v)
   const setDoctorId = (v: string) => set('doctorId', v)
   const setQ = (v: string) => set('q', v)
+  const setSource = (v: string) => set('source', v)
   const setPage = (v: number) => set('page', v)
   const [PAGE_SIZE, setPageSize] = usePageSize('appointments')
   const setExpanded = (v: number | null) => set('expanded', v)
@@ -159,6 +162,8 @@ export function AppointmentsPage() {
     setCancelReason(cancelling?.status === 'cancel_requested' ? 'Patient requested on call' : '')
   }, [cancelling])
   const [creating, setCreating] = useState(false)
+  // The online chat popup (an appointment booked through the login-page chat)
+  const [chatFor, setChatFor] = useState<Appointment | null>(null)
   // A row opened from a link (Call Records, notifications): briefly highlighted
   const [flash, setFlash] = useState<number | null>(null)
   // An appointment opened from a link: once its list is on screen, go to the page it is on and scroll to it
@@ -169,7 +174,7 @@ export function AppointmentsPage() {
   const update = useUpdateAppointment()
 
   // Back to page 1 when the list changes (not when it is first shown, so a restored page stays)
-  useOnChange(`${tab}|${doctorId}|${patientId}|${q}`, () => setPage(1))
+  useOnChange(`${tab}|${doctorId}|${patientId}|${source}|${q}`, () => setPage(1))
   const patientName = patientId ? (all || []).filter((a) => a.patient_id === patientId).map((a) => a.patient_saved_name || a.patient_name)[0] || 'this patient' : ''
   useScrollMemory('/appointments', restored && !search.open && !search.call, !!all)
 
@@ -177,6 +182,7 @@ export function AppointmentsPage() {
   const list = (all || []).filter((a) => {
     if (patientId && a.patient_id !== patientId) return false
     if (doctorId && String(a.doctor_id) !== doctorId) return false
+    if (source && a.source !== source) return false
     return matchAppointment(a, q)
   })
   const counts: Record<Tab, number> = { all: list.length, pending: 0, cancel: 0, upcoming: 0, past: 0, cancelled: 0 }
@@ -290,6 +296,15 @@ export function AppointmentsPage() {
                   {d.name}
                 </option>
               ))}
+            </select>
+            <select
+              className={`field doctor-pick !h-[38px] !w-auto max-w-[180px] ${source ? 'on' : ''}`}
+              title="Show only requests that came in this way"
+              value={source || ''} onChange={(e) => setSource(e.target.value)} aria-label="Source">
+              <option value="">All sources</option>
+              <option value="agent">Phone call</option>
+              <option value="web_chat">Online (login page)</option>
+              <option value="staff">Staff</option>
             </select>
             <input className="field !h-[38px] !w-52" placeholder="Name, phone or SS-1125" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search appointments" />
             <button className="btn p" onClick={() => setCreating(true)}>
@@ -456,6 +471,10 @@ export function AppointmentsPage() {
                               {a.call_ref} →
                               {!!a.related_calls?.length && <span className="ml-1 text-[11px] font-semibold text-ink-soft">+{a.related_calls.length}</span>}
                             </Link>
+                          ) : a.source === 'web_chat' ? (
+                            <button type="button" className="pill info whitespace-nowrap cursor-pointer" onClick={() => setChatFor(a)} title="Requested through the chat on the login page. Click to read the chat.">Online ▸ chat</button>
+                          ) : a.source === 'staff' ? (
+                            <small className="text-ink-muted">Staff</small>
                           ) : (
                             <small className="text-ink-muted">—</small>
                           )}
@@ -465,7 +484,7 @@ export function AppointmentsPage() {
                       {isOpen && (
                         <tr className="appt-notes-row">
                           <td colSpan={6}>
-                            <AppointmentNotes a={a} doctorHours={doc ? availabilityLabel(doc) : null} />
+                            <AppointmentNotes a={a} onViewChat={() => setChatFor(a)} doctorHours={doc ? availabilityLabel(doc) : null} />
                           </td>
                         </tr>
                       )}
@@ -489,11 +508,20 @@ export function AppointmentsPage() {
         subtitle={opened ? `${opened.phone_number || 'No number'}${opened.start_at ? ` · ${visitLabel(opened.start_at)}` : ''}` : ''}
         footer={opened ? <div className="flex flex-wrap items-center justify-between gap-2"><AppointmentStatusBadge status={opened.status} />{actionsFor(opened)}</div> : undefined}
       >
-        {opened && <AppointmentNotes a={opened} doctorHours={opened.doctor_id && doctorById.get(opened.doctor_id) ? availabilityLabel(doctorById.get(opened.doctor_id)!) : null} />}
+        {opened && <AppointmentNotes a={opened} onViewChat={() => setChatFor(opened)} doctorHours={opened.doctor_id && doctorById.get(opened.doctor_id) ? availabilityLabel(doctorById.get(opened.doctor_id)!) : null} />}
       </Drawer>
 
       {confirming && <ConfirmModal appointment={confirming} doctors={doctors || []} mode="confirm" onClose={() => setConfirming(null)} />}
       {rescheduling && <ConfirmModal appointment={rescheduling} doctors={doctors || []} mode="reschedule" onClose={() => setRescheduling(null)} />}
+      <Modal
+        open={!!chatFor}
+        onClose={() => setChatFor(null)}
+        title="Online chat"
+        subtitle={chatFor ? `${savedAndHeard(chatFor).name || 'Patient'} · ${chatFor.phone_number || 'no number'} · ${chatFor.chat_transcript?.length ?? 0} messages` : ''}
+      >
+        {chatFor?.chat_transcript?.length ? <ChatTranscript turns={chatFor.chat_transcript} /> : <p className="text-[13px] text-ink-muted">No chat was saved for this request.</p>}
+      </Modal>
+
       {creating && <CreateModal doctors={doctors || []} onClose={() => setCreating(false)} />}
 
       <Modal
@@ -655,7 +683,7 @@ function AppointmentHistory({ a }: { a: Appointment }) {
             <small>{a.call_at ? friendlyTime(a.call_at, true) : 'Booking call'}</small>
           </Link>
         ) : (
-          <small className="text-ink-muted">{a.source === 'agent' ? 'No call is linked to this request.' : 'Booked by clinic staff, not on a call.'}</small>
+          <small className="text-ink-muted">{a.source === 'agent' ? 'No call is linked to this request.' : a.source === 'web_chat' ? 'Booked online from the login page, not on a call.' : 'Booked by clinic staff, not on a call.'}</small>
         )}
         {a.source === 'agent' && a.call_summary && <p className="hist-summary">{a.call_summary}</p>}
       </>
@@ -668,12 +696,16 @@ function AppointmentHistory({ a }: { a: Appointment }) {
         {events.map((e, i) => {
           const [patientTitle, staffTitle] = EVENT_TITLES[e.kind] ?? [e.kind, e.kind]
           const onCall = e.actor === 'patient'
+          // A patient step with no call: made through the chat on the login page
+          const online = onCall && !e.call_log_id
           return (
             <li key={i} className={`hist-item tone-${EVENT_TONE[e.kind] ?? 'accent'}`}>
               <span className="hist-dot" aria-hidden />
               <div className="hist-head">
                 <span className="hist-title">{onCall ? patientTitle : staffTitle}</span>
-                {onCall && e.call_log_id ? (
+                {online ? (
+                  <span className="hist-chip plain">Online · login page</span>
+                ) : onCall && e.call_log_id ? (
                   <Link to="/calls/$id" params={{ id: String(e.call_log_id) }} search={{ from: 'appointments' }} className="hist-chip" title="Open the call: full transcript and recording">
                     {e.call_ref}
                   </Link>
@@ -685,7 +717,7 @@ function AppointmentHistory({ a }: { a: Appointment }) {
               {e.kind === 'rescheduled' && e.detail?.includes('→') && (
                 <div className="hist-moved">Moved to <b>{e.detail.split('→').pop()!.trim()}</b></div>
               )}
-              {onCall && <p className="hist-summary">{e.call_summary || 'The call summary appears here a few seconds after the call ends.'}</p>}
+              {onCall && !online && <p className="hist-summary">{e.call_summary || 'The call summary appears here a few seconds after the call ends.'}</p>}
             </li>
           )
         })}
@@ -695,7 +727,7 @@ function AppointmentHistory({ a }: { a: Appointment }) {
 }
 
 /** What opens under a row: the details with the call button beside them, then the full story of the call across the whole width. */
-function AppointmentNotes({ a, doctorHours }: { a: Appointment; doctorHours: string | null }) {
+function AppointmentNotes({ a, doctorHours, onViewChat }: { a: Appointment; doctorHours: string | null; onViewChat?: () => void }) {
   const { name, said } = savedAndHeard(a)
   const facts: [string, ReactNode][] = [
     ['Patient', [name, a.phone_number].filter(Boolean).join(' · ')],
@@ -733,10 +765,40 @@ function AppointmentNotes({ a, doctorHours }: { a: Appointment; doctorHours: str
                 </Fragment>
               ))}
           </div>
+          {!!a.chat_transcript?.length && onViewChat && (
+            <button type="button" className="btn sm mt-3" onClick={onViewChat}>
+              View online chat ({a.chat_transcript.length})
+            </button>
+          )}
         </div>
         <div className="appt-notes-aside">
           <AppointmentHistory a={a} />
         </div>
+      </div>
+    </div>
+  )
+}
+
+/** The online chat the patient had on the login page, like the call transcript for a phone booking. */
+function ChatTranscript({ turns }: { turns: NonNullable<Appointment['chat_transcript']> }) {
+  return (
+    <div>
+      <div className="max-h-[60vh] space-y-2 overflow-y-auto rounded-xl bg-card-2 p-3 text-[13px] leading-snug">
+        {turns.map((t, i) => (
+          <div key={i} className={`flex ${t.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+            <div className="max-w-[80%]">
+              <small className={`mb-0.5 block text-[11px] font-bold text-ink-muted ${t.role === 'user' ? 'text-right' : ''}`}>
+                {t.role === 'user' ? 'Patient' : 'AI assistant'}
+              </small>
+              <div
+                className={`whitespace-pre-wrap break-words rounded-2xl px-3 py-2 ${t.role === 'user' ? 'text-white' : 'border border-line bg-card text-ink'}`}
+                style={t.role === 'user' ? { background: 'var(--accent)' } : undefined}
+              >
+                {t.text}
+              </div>
+            </div>
+          </div>
+        ))}
       </div>
     </div>
   )

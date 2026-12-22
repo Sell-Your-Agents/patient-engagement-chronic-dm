@@ -13,6 +13,8 @@ export interface DashboardData {
   live_calls: number
   avg_call_seconds: number | null
   appointment_requests_period: number
+  /** Appointments requested through the login-page chat in the period (not in the figures above) */
+  online_bookings_period: number
   /** Appointment requests per 100 calls in the period */
   request_rate: number
   pending_appointments: number

@@ -7,6 +7,7 @@ cancelling also closes the appointment's follow-up tasks.
 A patient's cancellation request ("cancel_requested") is settled here too: staff either confirm the
 cancellation (status cancelled) or keep the appointment (back to pending / confirmed).
 """
+import json
 from datetime import datetime
 from typing import Dict, List, Optional
 
@@ -55,6 +56,11 @@ router = APIRouter(prefix="/api/appointments", tags=["appointments"])
 STATUS_PATTERN = "^(" + "|".join(STATUSES) + ")$"
 
 
+class ChatTurn(BaseModel):
+    role: str  # user | assistant
+    text: str
+
+
 class AppointmentResponse(BaseModel):
     id: int
     doctor_id: Optional[int]
@@ -99,6 +105,8 @@ class AppointmentResponse(BaseModel):
     related_calls: List["RelatedCall"] = []
     # Everything that happened to it, oldest first: calls (with each call's summary) and staff actions
     timeline: List["TimelineEvent"] = []
+    # The online chat the request was made in (source web_chat), oldest message first
+    chat_transcript: Optional[List[ChatTurn]] = None
 
 
 class TimelineEvent(BaseModel):
@@ -126,6 +134,15 @@ class RelatedCall(BaseModel):
 
 AppointmentResponse.model_rebuild()
 TimelineEvent.model_rebuild()
+
+
+def _chat_turns(a: Appointment) -> Optional[List[ChatTurn]]:
+    if not a.chat_transcript:
+        return None
+    try:
+        return [ChatTurn(role=t["role"], text=t["text"]) for t in json.loads(a.chat_transcript)]
+    except (ValueError, KeyError, TypeError):
+        return None
 
 
 def _out(
@@ -156,6 +173,7 @@ def _out(
         status=a.status,
         source=a.source,
         staff_notes=a.staff_notes,
+        chat_transcript=_chat_turns(a),
         change_note=a.change_note,
         last_action=a.last_action,
         last_action_reason=a.last_action_reason,
@@ -312,7 +330,7 @@ async def list_appointments(
     patient_id: Optional[int] = Query(None),
     doctor_id: Optional[int] = Query(None),
     status: Optional[str] = Query(None, pattern=STATUS_PATTERN),
-    source: Optional[str] = Query(None, pattern="^(agent|staff)$"),
+    source: Optional[str] = Query(None, pattern="^(agent|staff|web_chat)$"),
     date_from: Optional[datetime] = Query(None),
     date_to: Optional[datetime] = Query(None),
     skip: int = Query(0, ge=0),

@@ -396,6 +396,8 @@ export function FollowUpsPage() {
                           >
                             {t.call_ref} →
                           </Link>
+                        ) : g.items.some((i) => i.appointment_source === 'web_chat') ? (
+                          <span className="pill info whitespace-nowrap" title="Requested through the chat on the login page, not on a call">Online booking</span>
                         ) : (
                           <small className="text-ink-muted">—</small>
                         )}

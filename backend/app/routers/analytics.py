@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.deps import get_current_user
 from app.config import get_settings
 from app.database import get_db
-from app.models.appointment import STATUS_CONFIRMED, STATUS_PENDING, Appointment
+from app.models.appointment import SOURCE_WEB_CHAT, STATUS_CONFIRMED, STATUS_PENDING, Appointment
 from app.models.call_log import CallLog
 from app.models.callback_schedule import FOLLOWUP_PENDING, KIND_CONFIRM_APPOINTMENT, PRIORITY_URGENT, FollowUp
 from app.models.patient import Patient
@@ -112,7 +112,14 @@ async def dashboard(
     confirmed_upcoming = await count(
         select(func.count(Appointment.id)).where(Appointment.status == STATUS_CONFIRMED, Appointment.created_at >= since_utc, Appointment.created_at < until_utc)
     )
-    requests_period = await count(select(func.count(Appointment.id)).where(Appointment.created_at >= since_utc, Appointment.created_at < until_utc))
+    # Online bookings (login-page chat) are counted apart: the request rate is per call, and these have no call
+    online_bookings = await count(
+        select(func.count(Appointment.id)).where(Appointment.source == SOURCE_WEB_CHAT, Appointment.created_at >= since_utc, Appointment.created_at < until_utc)
+    )
+    requests_period = (
+        await count(select(func.count(Appointment.id)).where(Appointment.created_at >= since_utc, Appointment.created_at < until_utc))
+        - online_bookings
+    )
     # Open follow-ups raised during the period, counted like the Follow-ups page:
     # one row per call (all tasks from the same call count once)
     open_rows = (
@@ -145,6 +152,7 @@ async def dashboard(
         "live_calls": live_calls,
         "avg_call_seconds": round(sum(durations) / len(durations)) if durations else None,
         "appointment_requests_period": requests_period,
+        "online_bookings_period": online_bookings,
         "request_rate": round(requests_period / calls_period * 100, 1) if calls_period else 0,
         "pending_appointments": pending_appointments,
         "confirmed_upcoming": confirmed_upcoming,

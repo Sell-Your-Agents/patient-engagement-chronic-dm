@@ -27,7 +27,7 @@ export interface Appointment {
   end_at: string | null
   /** pending | confirmed | cancel_requested (patient asked to cancel) | cancelled | completed */
   status: string
-  /** agent | staff */
+  /** agent (phone call) | staff | web_chat (login-page chat) */
   source: string
   staff_notes: string | null
   /** Last change the patient made by phone, e.g. "Moved by patient: was Fri 21 Nov, around 2 PM" */
@@ -52,6 +52,8 @@ export interface Appointment {
   related_calls?: { call_log_id: number; call_ref: string; kind: string; at: string }[]
   /** Everything that happened to it, oldest first: calls (with each call's summary) and staff actions */
   timeline?: AppointmentEvent[]
+  /** The online chat the request was made in (source web_chat), oldest message first */
+  chat_transcript?: { role: 'user' | 'assistant'; text: string }[] | null
 }
 
 export interface AppointmentEvent {

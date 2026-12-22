@@ -67,6 +67,7 @@ _NEW_COLUMNS = {
         "call_ref": "VARCHAR(20)",
     },
     "appointments": {
+        "chat_transcript": "TEXT",
         "change_note": "VARCHAR(300)",
         "patient_gender": "VARCHAR(10)",
         "patient_relation": "VARCHAR(30)",

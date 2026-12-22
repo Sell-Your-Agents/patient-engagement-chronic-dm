@@ -24,6 +24,7 @@ from app.database import Base
 
 SOURCE_AGENT = "agent"
 SOURCE_STAFF = "staff"
+SOURCE_WEB_CHAT = "web_chat"  # requested through the public chat widget on the login page
 
 STATUS_PENDING = "pending"  # Pending confirmation
 STATUS_CONFIRMED = "confirmed"
@@ -64,6 +65,9 @@ class Appointment(Base):
     # Reference returned by a connected clinic appointment system, if any
     external_ref: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
     staff_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # The online chat this request was made in (source web_chat): JSON list of {role, text}; kept apart from
+    # staff_notes, which staff edit
+    chat_transcript: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     # Last change to the visit, for staff, e.g. ": was Fri 21 Nov, around 2 PM",
     # "Patient asked to cancel", "Rescheduled by staff: was ..."
     change_note: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
