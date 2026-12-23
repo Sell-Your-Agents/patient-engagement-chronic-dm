@@ -3,7 +3,7 @@
 #
 #   Backend  -> Docker container "patientpulse-api" on 127.0.0.1:8010
 #   Frontend -> static files in /usr/share/nginx/html/patientpulse
-#   Database -> /home/ec2-user/patientpulse-data/patient_engagement.db (kept between deploys)
+#   Database -> whatever DATABASE_URL / DATABASE_SCHEMA say in backend/.env (e.g. RDS Postgres)
 #
 # Usage (from the repo folder on the server):  bash deploy/deploy.sh
 # Swaasa (ports 3001 / 8000) is not touched.
@@ -38,8 +38,6 @@ sudo docker run -d --name "$CONTAINER" --restart always \
   -p "127.0.0.1:$PORT:10000" \
   --env-file backend/.env \
   -e ROOT_PATH=/patientpulse-api \
-  -e DATABASE_URL=sqlite+aiosqlite:////data/patient_engagement.db \
-  -v "$DATA_DIR:/data" \
   "$IMAGE"
 
 echo "    waiting for the backend to start..."
